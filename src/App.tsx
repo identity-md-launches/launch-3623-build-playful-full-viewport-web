@@ -1,20 +1,15 @@
-import { Chain, useWords } from "./Chain";
-import { Smiley } from "./Smiley";
+import { Scene } from "./Scene";
 
+// Full-viewport frame: the name at the top left, the island filling the middle, its controls below.
+// No headline: the island and its smiley sun are the page.
 export function App() {
-  const [words, setWords] = useWords();
   return (
     <div className="page">
       <header className="top">
-        <span className="logo">changeme</span>
+        <h1 className="logo">changeme</h1>
       </header>
       <main className="stage">
-        <div className="intro">
-          <h1>Fill the blank.</h1>
-          <p className="lede">Add one word, then leave room for the next person.</p>
-        </div>
-        <Smiley />
-        <Chain words={words} onChange={setWords} />
+        <Scene />
       </main>
     </div>
   );

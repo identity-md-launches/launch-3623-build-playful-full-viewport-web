@@ -1,74 +1,82 @@
-# Validation: changeme, fill the blank
+# Validation: changeme, ASCII island
 
-Worker's record for this build. It is not an independent certification.
+This is the worker's own record for this build, not an independent certification.
 
 ## Scope and assumptions
 
-- One page, `dist/index.html`, built from `src/`. Reviewed flows: wink on hover, tap and selection;
-  "Select the face"; filling the blank (empty, spaces, valid, Enter and button); removing a word;
-  reload persistence; the full sentence and "Start a new sentence"; keyboard order; adding words
-  inside a sandboxed iframe (with and without `allow-forms` / `allow-same-origin`).
-- The two wishes are visible content: the fill-in-the-blank sentence ("leave room for the next person"
-  is the fresh blank after every word) and the centred ASCII smiley that winks and whose characters
-  can be selected.
-- Static hosting cannot share words between visitors. Words are stored in this browser only, and the
-  page says "Words stay in this browser." beside the blank, or "Words clear when you leave this
-  page." when the sandbox blocks storage; no shared or live data is implied.
-- "changeme" is used as the product name shown in the header, as written in the brief.
-- No wallet, signing, key or password inputs. The only input is the one-word blank.
-- Publication is done by the plane from the committed `dist/`; no publish command was run.
+- The wish said "start fresh", so the earlier fill-the-blank page (`src/Chain.tsx`, `src/words.ts`,
+  `src/Smiley.tsx`) was removed and replaced by one scene. `src/face.ts` (the smiley) was kept and
+  is now the sun.
+- What the wish asked for, as built:
+  - "a 3d island drawn in ascii characters": a heightmap ray-marched per character cell, sunlit
+    with cast shadows, on a round sea slab, with palms and clouds.
+  - "drag to orbit": mouse, pen and touch drag, plus arrow keys.
+  - "the smiley is the sun, no box around it": the face plus rays, drawn straight into the sky
+    cells, which winks when tapped.
+  - "no headline": the only heading is the name `changeme` at body-adjacent size.
+- No wallet, signing, key or password UI, and no inputs or forms at all (tested).
+- Nothing is stored and nothing is fetched at runtime. The export is static: `dist/` with relative
+  URLs (`base: "./"`).
+- Publication is left to the plane, which publishes the committed `dist/`. No publish command was
+  run.
 
 ## Coverage (Better Interface, six domains)
 
 | Domain | Status | Evidence |
 | --- | --- | --- |
-| Accessibility | Checked | Native `button`/`input`/`label` (no `form` submission, so a sandbox without `allow-forms` cannot block adding); one `h1`, `main`, `header`; visually hidden `h2` for the sentence; `:focus-visible` 2px black outline (style computed as solid in test); Tab order verified (face button, then blank); error uses `aria-invalid` + `aria-describedby`; polite `role="status"` for adds/removals; keyboard path to the wink via "Select the face"; targets 44px (probe: 0 under 44px); reduced motion removes the tilt transition (tested); no zoom cap in viewport meta. |
-| Layout | Checked | Screenshots at 320, 390 (phone, touch) and 1440; no horizontal scroll at 320/390/1440; product and main action on the first screen at 390 (Add word bottom ≈ 685px of 844); content-driven breakpoints at 48rem and 72rem; logical properties used for sizes and borders. |
-| Writing | Checked | Verb-first buttons ("Add word", "Remove last word", "Select the face", "Start a new sentence"); errors say how to fix, beside the blank; sentence case; no em dashes or emoji (probe). |
-| Typography | Checked | One family, weights 400/700, five size tokens (probe: 3 used more than once, 5 total per width); headings `text-wrap: balance`, lede `pretty`; tabular numbers on the count; inputs at 28px+ (no iOS zoom); antialiasing on root; text selectable, branded `::selection`. |
-| Colors | Checked | Primitive and semantic tiers; one filled action per view. Ratios computed from hex with the WCAG 2 formula: black/blue 15.65, slate/blue 7.13, red/blue 6.38, slate/white 9.58, white/black 21. Probe measured all rendered text as passing at 390 and 1440. |
-| UI | Checked | Flat surfaces, no border+shadow pairs, no `transition: all` (named properties only), press scale 0.96, `rotate` transition with `cubic-bezier(0.2, 0, 0, 1)`, no endless motion. |
+| Accessibility | Checked | Canvas is `role="img"` with a live `aria-label` (direction and where the sun is). It is focusable, with a visible 2px outline inset by 6px (computed `solid` in test). There is a full keyboard path: arrows orbit, Enter/Space winks, and the hint swaps to key directions on keyboard focus. Key turns are announced in a polite status region (spin does not announce, to avoid chatter). Native buttons are used, and the toggle uses `aria-pressed`. Targets are 44px. Reduced motion turns spin off and removes button transitions (tested). No zoom cap. |
+| Layout | Checked | One viewport, no scroll at 320, 390 and 1440 (tested and probed). The scene, hint and buttons are all on the first screen at 320 and 390 (buttons bottom 828 of 844). Resize refits the grid (tested at 900×700). Logical properties are used. |
+| Writing | Checked | The hint sits beside the controls it explains. Buttons use verbs ("Reset view") or a toggle noun ("Spin"). Sentence case. No em dashes or emoji (probe). The canvas label is written in plain words. |
+| Typography | Checked | One family, weight 700, two text sizes (probe: 2 per width). `text-wrap: pretty` on the hint. The canvas type scales 10–17px with the box. |
+| Colors | Checked | Primitive and semantic tiers, and the canvas reads roles from CSS. The probe measured all rendered text as passing 4.5:1. Canvas art colours (sea blue, white clouds) are decorative and were not measured. |
+| UI | Checked | Flat, with no border and shadow pairs. Transitions are on named properties only. Press scale is 0.96. The endless spin is a canvas loop that is off under reduced motion. |
 
-Unperformed sub-checks: WebKit/Safari and Firefox rendering; screen-reader session (a Playwright
-check of roles/labels is not one); native 200% browser zoom (narrow viewports were checked instead);
-forced-colors mode; physical touch devices (touch was emulated).
+Unperformed sub-checks: WebKit/Safari and Firefox rendering; a screen-reader session (the
+Playwright role/label checks are not one); native 200% browser zoom; forced-colors mode; physical
+touch devices (touch was emulated through Chromium's CDP); the iframe inside the real changeme host
+(a local parent page with `sandbox` was used instead).
 
 ## Findings and fixes
 
 | # | Severity | Location | Evidence | Fix | Recheck |
 | --- | --- | --- | --- | --- | --- |
-| 1 | High (UI) | `src/styles.css:169` (`.face-tilt::before`) | First 390/1440 screenshots showed a solid black square: the offset block was a negative-z child inside the card's own stacking context, so it painted over the white card and hid the black ASCII text. The probe could not see it (pseudo-element). | Moved the block to a wrapper `.face-tilt` whose `::before` paints before the positioned `.face-card`. | Screenshots at 390 and 1440 show the face; tests pass. |
-| 2 | High (Accessibility/UI) | `src/Smiley.tsx:51` | Test "Select the face selects its characters" failed: winking replaced the `pre`'s single text node and the selection collapsed, so the face never stayed winking. | Render each row as its own `span`; the selection anchored on the `pre` survives the swap. Selection listener at `src/Smiley.tsx:19`. | Test passes: 199 characters selected, face winks, opens when cleared. |
-| 3 | Medium (Layout/Typography) | `src/Chain.tsx:116`, `src/styles.css:199` | Probe `eyebrows` failed at 390: the header count "0 words added here" sat above the headline and the 14px caption above the big sentence, reading as kicker labels. | Count moved under the form notes; caption and its button set at body size. | Probe 16/16. |
-| 4 | Low (Accessibility) | `src/styles.css:308` | Probe reported one control under the 44px comfortable size (the blank). | `min-block-size: 44px` on `.blank-input`. | Probe: 0 under 44px. |
-| 5 | Low (Writing) | `src/Chain.tsx:66` | The example placeholder "sunny" in the blank looked like an already-filled word in the 390 screenshot. | Removed the placeholder; the visible label and underline carry the meaning. | 390 screenshot shows an empty blank. |
+| 1 | High (UI) | `src/island.ts:32` (lighting), `:43` (`LAND_RAMP`) | In the first 390 and 1440 screenshots the island was lit from behind, solid `@`, and its lit tops used `.`, the same mark as the sea, so it did not read as an island. | Light comes from high and to the side of the sun (`LIGHT_AZIMUTH`). The land ramp starts at `:` and the sea uses only `~`, `-` and blanks. | Screenshots show a side-lit volcano and hill, distinct from the sea. |
+| 2 | Medium (Layout) | `src/island.ts:203` (`focal`), `:206` (`shift`) | At 390 the island was small, with about 150px empty under it. A first fix used a negative shift and pushed the island up into the sun (screenshot). | Tall boxes zoom to `min(W×1.8, H×1.0)` with a `+0.1H` shift, and the island was scaled ×1.3 (`ISLAND_SCALE`). | `phone-390.png` shows the sun on top, the island filling the width below, then the controls. |
+| 3 | Medium (Accessibility) | `src/Scene.tsx` status region | The first draft announced the direction on every spin step, which a screen reader would read endlessly. | Announce only after key turns (`announce` state). | Test "a key turn is announced" passes, and spin leaves the region unchanged. |
+| 4 | Low (Writing) | `src/Scene.tsx` hint | "Drag to orbit. Tap the sun to make it wink." wrapped to two lines at 390. | Shortened to "Drag to orbit. Tap the sun." The wink is learned by tapping, and the keyboard hint names it. | One line at 320 and 390. |
+| 5 | Low (test) | `tests/interactions.mjs` phone block | After a CDP touch drag, Playwright's `tap()` on Reset view produced pointerdown/up on the button but no `click` (traced). A mouse click after it worked, and a tap with no drag before it worked. This looks like a synthetic-input artifact, but it was not confirmed on a device. | The test presses Reset with a click after the touch drag. The sun tap is tested before the drag. | 51/51 pass. Recorded as a limitation. |
 
-| 6 | High (UI) | `src/Chain.tsx:51`, `src/Chain.tsx:107` (was the `<form onSubmit>` and `type="submit"` button) | Reported by a reviewer and reproduced on the previous export: in `<iframe sandbox="allow-scripts">` (and `allow-scripts allow-same-origin`) "Add word" and Enter left the count at "0 words added here", and the console logged "Blocked form submission … 'allow-forms' permission is not set." | The form became a `div`; "Add word" is `type="button" onClick={add}` and Enter is handled by `onKeyDown` on the blank (`src/Chain.tsx:77`, skipped during IME composition). Validation, error and status code unchanged. | New tests embed the export in three sandboxes; each adds "hello" by button and "there" by Enter, "2 words added here", no blocked-submission message. |
-| 7 | Medium (Writing) | `src/Chain.tsx:122`, `src/words.ts` `canKeepWords` | Reported and reproduced: with storage blocked (sandbox without `allow-same-origin`) the helper still said "Words stay in this browser." | `canKeepWords` probes a real write once on mount; the helper reads "Words clear when you leave this page." when it fails. | Tests check the hint against the frame's own storage probe in each of the three sandboxes. |
-| 8 | Low (test) | `tests/interactions.mjs` "Start a new sentence" check | Failed once on rerun: focus moves one animation frame after the click and the check read it immediately (a debug run showed focus on the blank at 50 ms). | The test now waits up to 2 s for focus; the app is unchanged. | Passes. |
-
-No open findings remain in the stated scope.
+There are no open findings in the stated scope.
 
 ## Verification
 
-Commands run on the final source (Node 24.21.0, npm 11.19.0):
+Commands run on the final source (Node 24.22.3), from the repository root:
 
-- `npm run build` → `tsc --noEmit` passed, `vite build` wrote `dist/index.html` (1.19 kB),
-  `dist/assets/index-*.css` (≈5.6 kB), `dist/assets/index-*.js` (≈148 kB), plus `favicon.svg`, `og.png`.
-- `node tests/interactions.mjs --shots test/scratch/shots` with Playwright 1.64.1 and its
-  Chromium headless shell (system libraries for Chromium were extracted outside the repository):
-  **36/36 checks passed**. The export is served under `/ipfs/site/` to prove relative URLs, and
-  also embedded in a parent page as `<iframe sandbox="…">` (served with
-  `Access-Control-Allow-Origin: *`) for the three sandbox checks. Before the fix the same test file
-  against the previous export gave 31/36: both sandbox findings failed as reported.
-- `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste`: **16/16 passed**
-  (render, layout, targets, contrast, casing, tracking, eyebrows, type-sizes, type-faces, glyphs,
-  slogans, repetition, copy-budget 19 prose words at 390 and 1440, chrome, motion, share).
-- Screenshots viewed: probe `390.png`, `1440.png`; test `phone-390.png` (winking after a tap),
-  `desktop-1440.png`. They were written to `test/scratch/`, which is not submitted.
-- Head: title, description, favicon, og:title, og:image (`./og.png`, 1200x630) present and resolving.
+- `npm ci`: installed from the lockfile.
+- `npm run build` (`tsc --noEmit` then `vite build`): passed. It writes `dist/index.html` (1.25 kB),
+  one CSS asset (~3.2 kB), one JS asset (~154 kB), `favicon.svg` and `og.png`.
+- `npm run typecheck`: passed with no errors.
+- `node tests/interactions.mjs --shots test/scratch/shots` with Playwright 1.x Chromium installed
+  outside the repo (`IMD_PLAYWRIGHT` set): **51/51 checks passed**. They cover the head tags; og and
+  favicon resolving under `/ipfs/site/`; no visible headline and no form fields; canvas ink; spin on
+  by default and turning the island; mouse drag yaw and pitch, the grab state, a drag stopping the
+  spin and not winking, and the pitch clamp; Reset view; the scene label; the sun winking on click
+  and ending by itself, and the sea not winking; the Spin toggle; the keyboard path (Tab order,
+  outline, hint swap, arrows, announcement, Enter wink); resize refit; no console errors or failed
+  requests. At 320 and 390 with touch: no scroll in either direction, everything on the first
+  screen, the sun in view, tap-to-wink and touch drag. In `<iframe sandbox="allow-scripts">` and
+  `sandbox="allow-scripts allow-same-origin"`: drag and wink both work. Under reduced motion: spin
+  off, the view still, no button transitions.
+- `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste`: **16/16
+  passed** (render, layout, targets, contrast, casing, tracking, eyebrows, type-sizes 2 per width,
+  type-faces 1 family and 1 weight, glyphs, slogans 1 two-beat line, repetition, copy-budget 6
+  prose words at 390 and 1440, chrome, motion, share).
+- Screenshots viewed (in `test/scratch/`, which is not submitted): `shots/phone-390.png`,
+  `shots/desktop-1440.png`, probe `taste/shots/390.png`, and `public/og.png`. `og.png` is a
+  1200×630 capture of the built page made with reduced motion.
 
 ## Completion
 
-Complete for the stated scope, verified in Chromium only. Remaining limitations: the unperformed
-sub-checks listed under Coverage, and the system monospace font differs per OS (not bundled).
+Complete for the stated scope, verified in Chromium only. The remaining limitations are the
+unperformed sub-checks under Coverage and the system monospace font, which renders differently
+per OS.

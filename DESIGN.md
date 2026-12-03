@@ -1,130 +1,118 @@
-# DESIGN.md: changeme, fill the blank
+# DESIGN: changeme, ASCII island
 
-Extracted from the final source: `src/styles.css`, `src/App.tsx`, `src/Smiley.tsx`, `src/Chain.tsx`,
-`src/face.ts`, `index.html`, `public/`.
+Taken from the final source: `src/styles.css`, `src/Scene.tsx`, `src/island.ts`, `src/face.ts`,
+`index.html`. Rendered states were checked in Chromium screenshots at 320, 390, 900 and 1440 wide
+(see VALIDATION.md).
 
 ## Overview
 
-A one-screen toy for anyone who opens the changeme page. The visual character follows the fivewords
-reference (flat paper, black 2px lines, square corners, monospace everywhere) with light blue
-`#BFE3FF` as the ground. The one idea: big bold monospace words around a tilted paper card holding
-an ASCII smiley that winks back. Playfulness comes from scale contrast (a 40 to 112px headline next
-to 16px body), small rotations (the face card, the added words) and a hard black offset block, not
-from extra colours, gradients or motion.
+One full-viewport page that runs inside the changeme host's sandboxed iframe. A 3D island drawn
+in bold monospace characters sits on a round slab of sea. You drag it to orbit, and an ASCII
+smiley hangs in the sky as the sun, with no box around it. There is no headline (the wish asks for
+none). The type is the ASCII art itself. The look follows the fivewords reference: one flat
+colour field, black ink, white paper, 2px black lines, monospace type, with light blue `#BFE3FF`
+where the reference has yellow.
 
-System rules: one family, two weights, black ink on blue or white, colour fill on exactly one
-action. Page-specific arrangement: the triptych (headline, face, sentence) is this page's layout, not
-a rule for other pages.
+Hierarchy, top to bottom: the name at the top left, the scene filling everything between, then
+one row with the direction ("Drag to orbit. Tap the sun.") and the two scene buttons. The page is
+exactly one viewport tall and never scrolls. These system-wide rules hold: flat surfaces, one
+family, black ink, controls drawn as white boxes with a 2px black line. The scene's arrangement
+(sun top right, island low) is specific to this page.
 
 ## Colors
 
-All in hex, defined in `src/styles.css:3-22`. Components use only the semantic tokens.
+Defined in `src/styles.css` `:root`. Primitives are named by hue. Components and the canvas use
+only the semantic roles. The canvas reads `--color-ink`, `--color-sea` and `--color-cloud` at
+draw time (`readInks` in `src/Scene.tsx`), so the art and the page share one palette.
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--color-bg` | `--blue-200` `#bfe3ff` | page background, button hover fill |
-| `--color-surface` | `--white` `#ffffff` | face card, added-word chips, buttons, focused blank |
-| `--color-text` | `--black` `#000000` | all primary text, ASCII art |
-| `--color-text-muted` | `--slate-700` `#33475b` | lede, face caption, notes |
-| `--color-border` | `--black` | every line (`--line: 2px solid`), blank underline (4px) |
-| `--color-accent-solid` / `--color-on-accent` | black / white | the one filled button ("Add word"), the offset block behind the face |
-| `--color-focus` | black | `:focus-visible` outline, 2px, offset 3px |
-| `--color-error` | `--red-700` `#9e0000` | error note text, invalid blank underline |
-| `--color-selection-bg` / `--color-selection-text` | black / blue | `::selection` everywhere, including the face's characters |
-| `--color-disabled` | slate | disabled button text and dashed border |
+| `--color-bg` | `--blue-200` `#bfe3ff` | page and sky |
+| `--color-surface` | `--white` `#ffffff` | button fill |
+| `--color-text` | `--black` `#000000` | all text |
+| `--color-border` | `--black` | 2px lines on buttons |
+| `--color-accent-solid` / `--color-on-accent` | black / white | a pressed toggle (`.btn[aria-pressed="true"]`) |
+| `--color-focus` | black | 2px focus outline |
+| `--color-selection-bg` / `--color-selection-text` | black / `#bfe3ff` | `::selection` |
+| `--color-ink` | black | island, palms and the smiley sun on the canvas |
+| `--color-sea` | `--blue-800` `#0f4c81` | waves, rim and side of the sea slab |
+| `--color-cloud` | white | clouds |
+| `--color-text-muted` | `--slate-700` `#33475b` | defined, unused on this page |
 
-Contrast of these pairs, computed from the hex values with the WCAG 2 formula: black on blue 15.65,
-slate on blue 7.13, red on blue 6.38, slate on white 9.58, white on black 21. The taste probe also
-measured all rendered text at 390 and 1440 as passing 4.5:1.
+The canvas colours are decoration, and their contrast was not measured. The probe measured all
+real text as passing 4.5:1 (VALIDATION.md).
 
 ## Typography
 
-- Family: `--font` = `ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace`
-  (system fonts, nothing bundled). The rendered face depends on the visitor's OS.
-- Weights: `--weight-regular` 400 (lede, notes, caption), `--weight-bold` 700 (headline, sentence,
-  ASCII art, buttons, label, logo).
-- Scale (`src/styles.css:26-30`), five sizes:
-
-| Token | Value | Role | Line-height / tracking |
-| --- | --- | --- | --- |
-| `--fs-display` | `clamp(2.5rem, 1rem + 6vw, 7rem)` | `h1` | 0.95, -0.05em, `text-wrap: balance` |
-| `--fs-face` | `clamp(0.875rem, 5vw, 1.625rem)` | ASCII smiley `pre` | 1.15 |
-| `--fs-sentence` | `clamp(1.75rem, 1rem + 2.4vw, 2.75rem)` | sentence words and the blank | 1.2, -0.03em |
-| `--fs-body` | `1rem` | body, buttons, label, caption, logo | 1.5 |
-| `--fs-meta` | `0.875rem` | notes under the form | 1.5 |
-
-Text is sentence case; the logo `changeme` is the product's own lowercase name. No all-caps, no
-tracked labels. Counts use `font-variant-numeric: tabular-nums` (`.count`).
+- Family: `--font`, i.e. `ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace`.
+  System fonts only, nothing is bundled. The rendered face differs by OS. The canvas uses the same
+  family, read from the canvas element's computed `font-family`.
+- Weight: `--weight-bold` (700) for everything visible: name, hint, buttons, canvas characters.
+  `--weight-regular` (400) is defined but only body default.
+- Sizes: `--fs-logo` 1.25rem (the name, which is the page's only `h1`), `--fs-body` 1rem (hint,
+  buttons). The probe counted two sizes per width.
+- The canvas character size is computed, not a token: `round(clamp(10, min(width/36, height/30), 17))`
+  px, line cell `round(size × 1.18)`. That is 11px on a 390-wide phone and 17px at 1440 wide.
+- `.logo` letter-spacing `-0.02em`. The hint uses `text-wrap: pretty`.
 
 ## Layout
 
-- Spacing steps `--space-1..6`: 4, 8, 12, 16, 24, 40px. `--gutter` is 16px, 40px from 48rem.
-- `.page`: grid, header row then a stage filling `100dvh` (fallback `100vh`).
-- `.stage` mobile first: one column, 24px gap; order headline pair, face, sentence. At 390 x 844 the
-  headline, face and the "Add word" button are all on the first screen (button bottom at about 685px).
-- From 48rem: 40px gutter and 40px stage gap.
-- From 72rem: triptych `minmax(0,1fr) auto minmax(0,1fr)`, vertically centred. Headline left (capped at
-  `5ch`, so it stacks one word per line), the face at the true centre, the sentence right (max 30rem).
-- Overflow: words use `overflow-wrap: anywhere`; the blank grows with its text up to 25ch and never past
-  100%. No horizontal scroll at 320, 390 or 1440 (probe and tests).
+- `.page`: grid `auto minmax(0, 1fr)`, `block-size: 100dvh` (100vh fallback), `min-block-size: 30rem`.
+- `.stage`: grid `minmax(0, 1fr) auto`, holding the scene, then `.controls`.
+- `.scene` is a positioned box. `.scene-canvas` is absolutely positioned at `inset: 0`, and a
+  `ResizeObserver` refits the character grid (whole cells, centred) whenever the box changes.
+- `.controls`: flex, wrap, `space-between`, gap `--space-3` × `--space-5`. On a phone the hint sits
+  above the buttons. From 48rem the hint is on the left and the buttons on the right.
+- Spacing scale `--space-1..6` = 4, 8, 12, 16, 24, 40px. `--gutter` is 16px, and 40px from 48rem.
+- Scene framing (`renderFrame` in `src/island.ts`): wide boxes fit the whole sea
+  (`focal = min(W×1.2, H×1.45)`). Tall boxes zoom until the island spans the width
+  (`min(W×1.8, H×1.0)`). A lens shift (`0.12H` wide, `0.1H` tall) keeps the island low and the sky
+  open for the sun.
 
 ## Elevation & Depth
 
-Flat. The only depth is the face's hard offset block: `.face-tilt::before`, solid black, translated
-10px 10px, painted under `.face-card`. No `box-shadow` anywhere, no border plus shadow on one surface.
+Flat. There are no shadows. Depth lives only inside the art: a heightmap is ray-marched per
+character cell and shaded by sunlight with cast shadows. Sky elements (sun, clouds) are drawn only
+into empty cells, so the island always stands in front of them.
 
 ## Shapes
 
-Square corners throughout (`border-radius: 0`). 2px black lines on cards, chips and buttons; a 4px
-underline for the blank; dashed border for disabled buttons. Rotations: face `-2deg`, `+2deg` while
-winking; added word chips cycle `-2deg`, `1.5deg`, `-0.5deg`.
+Square corners everywhere (`border-radius: 0`). The only line is `--line` (2px solid black) on
+buttons. The favicon is the one rounded shape (12px radius on its blue tile).
 
 ## Components
 
-**Smiley** (`src/Smiley.tsx`, art in `src/face.ts`). A `figure` with `.face-tilt > .face-card > pre.face-art`
-and a caption. Two states, `FACE_OPEN` and `FACE_WINK`, 10 rows of 19 characters each so the swap moves
-nothing. Winks while a mouse is over it, for 1.4s after a touch or pen tap, and while any of its
-characters are selected. Each row is its own `span`, so swapping the text keeps a selection anchored
-on the `pre`. `role="img"` with `aria-label` "ASCII smiley" / "ASCII smiley, winking". The tilt
-change transitions `rotate` 0.2s `cubic-bezier(0.2, 0, 0, 1)` only under `prefers-reduced-motion:
-no-preference`.
+**Scene** (`src/Scene.tsx`, renderer `src/island.ts`): a `<canvas role="img" tabindex="0">` with a
+live `aria-label` ("An island drawn in ASCII characters, seen facing north; the smiley sun is
+ahead."). States:
+- Drag (mouse, pen, touch; `touch-action: none`): horizontal turns the island
+  (0.009 rad/px), vertical tips the view, and pitch is clamped to 0.14–1.0 rad. Movements under 5px
+  count as a tap. A drag stops the spin. Cursor `grab`, then `grabbing` while dragging, then
+  `pointer` over the sun.
+- Tap or click the sun's face: it winks for 1.4s (`FACE_WINK` in `src/face.ts`).
+- Keyboard while focused: arrows orbit (π/16 yaw, 0.08 pitch) and Enter or Space winks. The hint
+  text switches to "Arrow keys orbit. Enter makes the sun wink." while the canvas has keyboard
+  focus. Each key turn is announced in a polite `role="status"` region.
+- Spin: 0.22 rad/s and rolling waves. It is on by default and off when `prefers-reduced-motion: reduce`.
+- Data attributes for tests: `data-yaw`, `data-pitch`, `data-winking`, `data-sun` (face rect in CSS px), `data-grabbing`.
 
-**Select the face** button: selects all the face's characters (`selectAllChildren`), which also makes it
-wink. This is the keyboard path to the wink.
+**Button** (`.btn` in `src/styles.css`): white fill, 2px black line, 1rem bold, min height 44px,
+padding 8 × 16px. Hover (hover-capable pointers only) fills it with the page blue. Press scales
+it to 0.96 with a 0.12s ease-out transition on named properties. Reduced motion removes both. The
+toggle variant uses `aria-pressed`, and pressed means a solid black fill with white text. The
+label stays the same ("Spin"), so the state is carried by the fill and by `aria-pressed`.
 
-**Button** (`.btn`, `.btn-primary`): min 44px tall, 2px line, bold body text. Primary is black fill with
-white text, used once ("Add word" or "Start a new sentence"). Hover (only with `hover: hover`) fills
-blue; press scales to 0.96; disabled is slate text with a dashed slate border. Transitions name
-`background-color, color, scale`.
-
-**Sentence and blank** (`src/Chain.tsx`, rules in `src/words.ts`). Seed words "Today the smiley feels",
-then added words as white tilted chips, then the blank: a transparent `input` with a 4px underline,
-44px tall, white when focused. Visible label "Your word fills the blank", helper "One word, no spaces.
-Words stay in this browser." and a count. No `<form>` submission: "Add word" is a `type="button"`
-and Enter in the blank calls the same handler, so adding works in an iframe sandboxed without
-`allow-forms`. States:
-- empty submit: "Type one word to fill the blank."; spaces: "Use one word, with no spaces."; too long
-  or symbols get their own messages. The note is red, the input gets `aria-invalid` and
-  `aria-describedby`, focus stays in the blank. Typing clears the error.
-- added: the word becomes a chip, the blank clears and keeps focus, a polite `role="status"` region says
-  "Added “word”. The blank is ready for the next person."
-- "Remove last word" removes one added word; disabled when only seed words remain.
-- full (24 added words): the blank is replaced by "The sentence is full." and "Start a new sentence".
-- storage blocked (sandboxed iframe without `allow-same-origin`, detected by a write probe): the
-  sentence works for the visit and is not kept, and the helper reads "One word, no spaces. Words
-  clear when you leave this page."
+**Sun art** (`sunArt` in `src/island.ts`): the `src/face.ts` smiley plus rays that alternate
+between short and long while spinning. Only the face rect (`SUN_FACE_OFFSET`, `SUN_FACE_SIZE`)
+is a tap target.
 
 ## Do's and Don'ts
 
-- Do use the semantic tokens in `src/styles.css`; add a role token rather than reusing one by value.
-- Do keep one filled black button per view; others are white `.btn`.
-- Do keep everything in the one monospace family at 400 or 700, and within the five sizes above.
-- Do keep the ASCII rows equal in width across states, and render rows as separate spans.
-- Don't add shadows, radii, gradients or a second accent hue; depth is the offset block only.
-- Don't put small labels directly above the big sentence or headline; directions sit beside or below
-  their control.
-- Don't add wallet, signing or password/key fields: wallet actions belong to the changeme bar.
-
-Adding a page: reuse `.page` and `.top`, put content in a `.stage`, headline as `h1` at
-`--fs-display` with one muted `.lede` line, actions as `.btn` / `.btn-primary`, paper surfaces with
-`--color-surface` and `--line`.
+- Do keep wallet, signing, key and password UI out of this page. It belongs to the changeme bar.
+- Do add colours as a primitive and a semantic role in `:root`. Let the canvas read roles, never hex.
+- Do keep the page at one viewport with no scroll. New controls go in `.controls` next to the hint
+  that explains them.
+- Don't add a visible headline or a second font. Don't put a box or card around the sun.
+- Don't use `transition: all`. Any new motion must stop under `prefers-reduced-motion`.
+- Recipe for another page: reuse `.page` / `.top` / `.logo`, put the content in `.stage`, use
+  `.btn` for actions (and `aria-pressed` for toggles), and keep text at `--fs-body`.
