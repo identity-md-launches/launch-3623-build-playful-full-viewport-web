@@ -1,0 +1,9 @@
+node_modules/
+.npm/
+.cache/
+.claude/
+.imd/
+test/scratch/
+artifacts/
+*.tgz
+.DS_Store
