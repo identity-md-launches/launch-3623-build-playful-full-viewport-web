@@ -48,3 +48,16 @@ export function safeStorage(): Storage | null {
     return null;
   }
 }
+
+// True only when a write actually succeeds: some sandboxes expose localStorage but refuse writes.
+export function canKeepWords(storage: Pick<Storage, "setItem" | "removeItem"> | null): boolean {
+  if (!storage) return false;
+  try {
+    const probe = `${STORAGE_KEY}.probe`;
+    storage.setItem(probe, "1");
+    storage.removeItem(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}

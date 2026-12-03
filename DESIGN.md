@@ -100,7 +100,9 @@ blue; press scales to 0.96; disabled is slate text with a dashed slate border. T
 **Sentence and blank** (`src/Chain.tsx`, rules in `src/words.ts`). Seed words "Today the smiley feels",
 then added words as white tilted chips, then the blank: a transparent `input` with a 4px underline,
 44px tall, white when focused. Visible label "Your word fills the blank", helper "One word, no spaces.
-Words stay in this browser." and a count. States:
+Words stay in this browser." and a count. No `<form>` submission: "Add word" is a `type="button"`
+and Enter in the blank calls the same handler, so adding works in an iframe sandboxed without
+`allow-forms`. States:
 - empty submit: "Type one word to fill the blank."; spaces: "Use one word, with no spaces."; too long
   or symbols get their own messages. The note is red, the input gets `aria-invalid` and
   `aria-describedby`, focus stays in the blank. Typing clears the error.
@@ -108,7 +110,9 @@ Words stay in this browser." and a count. States:
   "Added “word”. The blank is ready for the next person."
 - "Remove last word" removes one added word; disabled when only seed words remain.
 - full (24 added words): the blank is replaced by "The sentence is full." and "Start a new sentence".
-- storage blocked (sandboxed iframe): the sentence works for the visit and is not kept.
+- storage blocked (sandboxed iframe without `allow-same-origin`, detected by a write probe): the
+  sentence works for the visit and is not kept, and the helper reads "One word, no spaces. Words
+  clear when you leave this page."
 
 ## Do's and Don'ts
 

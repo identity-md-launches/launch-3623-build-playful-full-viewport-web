@@ -7,7 +7,10 @@ in a blank: type one word, add it, and a fresh blank appears for the next person
 - Light blue `#BFE3FF` page, black ink, white paper, 2px black lines and monospace type, after the
   fivewords visual reference.
 - Words are kept in this browser's `localStorage` only (key `changeme.blank.v1`). Nothing is sent
-  anywhere and no other visitor sees them; the page says so next to the form.
+  anywhere and no other visitor sees them; the page says so next to the blank. Where the host's
+  sandbox blocks storage, the page says words clear when you leave instead.
+- Adding a word does not use form submission, so it works in an iframe sandboxed with only
+  `allow-scripts` (the tests embed the export that way).
 - No wallet, signing or credential fields. Wallet interaction belongs to the separate changeme bar.
 
 The committed `dist/` is the static export. It uses relative URLs (`base: "./"`), so it works from an
@@ -56,7 +59,7 @@ Run on the final source, 2026-12-03 (details in [VALIDATION.md](VALIDATION.md)):
 | --- | --- |
 | `npm run build` (runs `tsc --noEmit` then `vite build`) | passed, no type errors; `dist/index.html`, one CSS and one JS asset |
 | `npm run typecheck` | passed |
-| `node tests/interactions.mjs` (Playwright 1.64.1, Chromium) | 30/30 checks passed |
+| `node tests/interactions.mjs` (Playwright 1.64.1, Chromium) | 36/36 checks passed, including adding words by button and Enter inside iframes sandboxed `allow-scripts`, `allow-scripts allow-same-origin` and `allow-scripts allow-forms` |
 | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` | 16/16 checks passed |
 
 Limitations: checked in Chromium only. WebKit/Safari, Firefox, a screen reader, native browser zoom
@@ -65,6 +68,6 @@ and physical touch devices were not tested.
 ## Files
 
 - `src/App.tsx` page frame; `src/Smiley.tsx` the winking face; `src/face.ts` its two ASCII states
-- `src/Chain.tsx` the sentence, the blank and its form; `src/words.ts` validation and storage rules
+- `src/Chain.tsx` the sentence, the blank and its controls; `src/words.ts` validation and storage rules
 - `src/styles.css` tokens and all styles
 - `DESIGN.md` design system of the final source; `VALIDATION.md` review and check record

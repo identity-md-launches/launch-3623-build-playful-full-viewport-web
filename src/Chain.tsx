@@ -1,5 +1,5 @@
-import { FormEvent, useEffect, useId, useRef, useState } from "react";
-import { MAX_LENGTH, MAX_WORDS, SEED, checkWord, loadWords, safeStorage, saveWords } from "./words";
+import { useEffect, useId, useRef, useState } from "react";
+import { MAX_LENGTH, MAX_WORDS, SEED, canKeepWords, checkWord, loadWords, safeStorage, saveWords } from "./words";
 
 type Props = { words: string[]; onChange: (words: string[]) => void };
 
@@ -12,9 +12,11 @@ export function Chain({ words, onChange }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const ids = { input: useId(), hint: useId(), error: useId() };
   const full = words.length >= MAX_WORDS;
+  // Inside a sandboxed iframe without allow-same-origin, storage throws; say so instead of promising.
+  const [kept] = useState(() => canKeepWords(safeStorage()));
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
+  // No <form> submission: a sandbox without allow-forms blocks it before any submit event fires.
+  const add = () => {
     const result = checkWord(draft);
     if (!result.ok) {
       setError(result.error);
@@ -46,7 +48,7 @@ export function Chain({ words, onChange }: Props) {
       <h2 id="chain-title" className="sr-only">
         The sentence so far
       </h2>
-      <form className="chain-form" onSubmit={submit} noValidate>
+      <div className="chain-form">
         <p className="sentence">
           {SEED.map((w, i) => (
             <span key={`s${i}`} className="word word-seed">
@@ -72,6 +74,12 @@ export function Chain({ words, onChange }: Props) {
                   setDraft(e.target.value);
                   if (error) setError(null);
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    add();
+                  }
+                }}
                 maxLength={MAX_LENGTH + 4}
                 autoComplete="off"
                 autoCapitalize="none"
@@ -96,7 +104,7 @@ export function Chain({ words, onChange }: Props) {
               Your word fills the blank
             </label>
             <div className="chain-actions">
-              <button type="submit" className="btn btn-primary">
+              <button type="button" className="btn btn-primary" onClick={add}>
                 Add word
               </button>
               <button type="button" className="btn" onClick={removeLast} disabled={words.length === 0}>
@@ -111,13 +119,13 @@ export function Chain({ words, onChange }: Props) {
           </p>
         )}
         <p id={ids.hint} className="note">
-          One word, no spaces. Words stay in this browser.
+          {kept ? "One word, no spaces. Words stay in this browser." : "One word, no spaces. Words clear when you leave this page."}
         </p>
         <p className="note count">{words.length === 1 ? "1 word added here" : `${words.length} words added here`}</p>
         <p className="sr-only" role="status" aria-live="polite">
           {status}
         </p>
-      </form>
+      </div>
     </section>
   );
 }

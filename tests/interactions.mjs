@@ -17,11 +17,18 @@ const root = resolve("dist");
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" };
 // Served under a subpath, like an IPFS gateway, so absolute asset URLs would fail.
 const server = createServer(async (req, res) => {
-  const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  const u = new URL(req.url, "http://x");
+  const path = decodeURIComponent(u.pathname);
+  // A parent page that embeds the export in a sandboxed iframe, as the changeme host does.
+  if (path === "/frame") {
+    const sandbox = (u.searchParams.get("sandbox") ?? "allow-scripts").replace(/[^a-z -]/g, "");
+    res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><iframe sandbox="${sandbox}" src="/ipfs/site/index.html" style="width:390px;height:844px;border:0"></iframe>`);
+    return;
+  }
   if (!path.startsWith("/ipfs/site/")) { res.writeHead(404).end(); return; }
   let file = join(root, path.slice("/ipfs/site/".length) || "index.html");
   if (file.endsWith("/")) file = join(file, "index.html");
-  try { res.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" }).end(await readFile(file)); }
+  try { res.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream", "access-control-allow-origin": "*" }).end(await readFile(file)); }
   catch { res.writeHead(404).end(); }
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -103,6 +110,8 @@ try {
   await page.waitForSelector(".face-art");
   check("a full sentence hides the blank", (await page.locator(".blank-input").count()) === 0 && (await page.getByText("The sentence is full.").count()) === 1);
   await page.getByRole("button", { name: "Start a new sentence" }).click();
+  // Focus moves one animation frame later, once the blank has mounted again.
+  await page.waitForFunction(() => document.activeElement?.className === "blank-input", null, { timeout: 2000 }).catch(() => {});
   check("Start a new sentence empties it and focuses the blank", (await page.locator(".word-added").count()) === 0 && (await page.locator(".blank-input").evaluate((el) => el === document.activeElement)));
 
   // Keyboard path: Tab reaches the face button and the blank with a visible focus outline.
@@ -133,6 +142,30 @@ try {
     check(`${width}: tapping the face winks`, (await p.locator(".face-art").getAttribute("aria-label")) === "ASCII smiley, winking");
     if (shots) await p.screenshot({ path: join(shots, `phone-${width}.png`) });
     await phone.close();
+  }
+
+  // Sandboxed iframe: adding words must not depend on form submission (allow-forms) or storage.
+  for (const sandbox of ["allow-scripts", "allow-scripts allow-same-origin", "allow-scripts allow-forms"]) {
+    const sctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const sp = await sctx.newPage();
+    const blocked = [];
+    sp.on("console", (m) => /Blocked form submission/.test(m.text()) && blocked.push(m.text()));
+    await sp.goto(`${url.replace("/ipfs/site/", "/frame")}?sandbox=${encodeURIComponent(sandbox)}`);
+    const f = sp.frameLocator("iframe");
+    await f.locator(".face-art").waitFor();
+    const fin = f.getByLabel("Your word fills the blank");
+    await fin.fill("hello");
+    await f.getByRole("button", { name: "Add word" }).click();
+    await fin.fill("there");
+    await fin.press("Enter");
+    const added = (await f.locator(".word-added").allTextContents()).join(" ");
+    const count = await f.locator(".count").textContent();
+    check(`sandbox="${sandbox}": button and Enter add words`, added === "hello there" && count === "2 words added here" && (await fin.inputValue()) === "" && blocked.length === 0, JSON.stringify({ added, count, blocked }));
+    const storageOk = await sp.frames()[1].evaluate(() => { try { localStorage.setItem("x", "1"); localStorage.removeItem("x"); return true; } catch { return false; } });
+    const hint = await f.locator(".note").filter({ hasText: "One word, no spaces." }).textContent();
+    const expected = storageOk ? "One word, no spaces. Words stay in this browser." : "One word, no spaces. Words clear when you leave this page.";
+    check(`sandbox="${sandbox}": hint matches storage (${storageOk ? "kept" : "blocked"})`, hint === expected, hint);
+    await sctx.close();
   }
 
   const reduced = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });

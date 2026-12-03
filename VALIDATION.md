@@ -6,12 +6,14 @@ Worker's record for this build. It is not an independent certification.
 
 - One page, `dist/index.html`, built from `src/`. Reviewed flows: wink on hover, tap and selection;
   "Select the face"; filling the blank (empty, spaces, valid, Enter and button); removing a word;
-  reload persistence; the full sentence and "Start a new sentence"; keyboard order.
+  reload persistence; the full sentence and "Start a new sentence"; keyboard order; adding words
+  inside a sandboxed iframe (with and without `allow-forms` / `allow-same-origin`).
 - The two wishes are visible content: the fill-in-the-blank sentence ("leave room for the next person"
   is the fresh blank after every word) and the centred ASCII smiley that winks and whose characters
   can be selected.
 - Static hosting cannot share words between visitors. Words are stored in this browser only, and the
-  page says "Words stay in this browser." beside the form; no shared or live data is implied.
+  page says "Words stay in this browser." beside the blank, or "Words clear when you leave this
+  page." when the sandbox blocks storage; no shared or live data is implied.
 - "changeme" is used as the product name shown in the header, as written in the brief.
 - No wallet, signing, key or password inputs. The only input is the one-word blank.
 - Publication is done by the plane from the committed `dist/`; no publish command was run.
@@ -20,7 +22,7 @@ Worker's record for this build. It is not an independent certification.
 
 | Domain | Status | Evidence |
 | --- | --- | --- |
-| Accessibility | Checked | Native `button`/`input`/`label`/`form`; one `h1`, `main`, `header`; visually hidden `h2` for the sentence; `:focus-visible` 2px black outline (style computed as solid in test); Tab order verified (face button, then blank); error uses `aria-invalid` + `aria-describedby`; polite `role="status"` for adds/removals; keyboard path to the wink via "Select the face"; targets 44px (probe: 0 under 44px); reduced motion removes the tilt transition (tested); no zoom cap in viewport meta. |
+| Accessibility | Checked | Native `button`/`input`/`label` (no `form` submission, so a sandbox without `allow-forms` cannot block adding); one `h1`, `main`, `header`; visually hidden `h2` for the sentence; `:focus-visible` 2px black outline (style computed as solid in test); Tab order verified (face button, then blank); error uses `aria-invalid` + `aria-describedby`; polite `role="status"` for adds/removals; keyboard path to the wink via "Select the face"; targets 44px (probe: 0 under 44px); reduced motion removes the tilt transition (tested); no zoom cap in viewport meta. |
 | Layout | Checked | Screenshots at 320, 390 (phone, touch) and 1440; no horizontal scroll at 320/390/1440; product and main action on the first screen at 390 (Add word bottom ≈ 685px of 844); content-driven breakpoints at 48rem and 72rem; logical properties used for sizes and borders. |
 | Writing | Checked | Verb-first buttons ("Add word", "Remove last word", "Select the face", "Start a new sentence"); errors say how to fix, beside the blank; sentence case; no em dashes or emoji (probe). |
 | Typography | Checked | One family, weights 400/700, five size tokens (probe: 3 used more than once, 5 total per width); headings `text-wrap: balance`, lede `pretty`; tabular numbers on the count; inputs at 28px+ (no iOS zoom); antialiasing on root; text selectable, branded `::selection`. |
@@ -41,6 +43,10 @@ forced-colors mode; physical touch devices (touch was emulated).
 | 4 | Low (Accessibility) | `src/styles.css:308` | Probe reported one control under the 44px comfortable size (the blank). | `min-block-size: 44px` on `.blank-input`. | Probe: 0 under 44px. |
 | 5 | Low (Writing) | `src/Chain.tsx:66` | The example placeholder "sunny" in the blank looked like an already-filled word in the 390 screenshot. | Removed the placeholder; the visible label and underline carry the meaning. | 390 screenshot shows an empty blank. |
 
+| 6 | High (UI) | `src/Chain.tsx:51`, `src/Chain.tsx:107` (was the `<form onSubmit>` and `type="submit"` button) | Reported by a reviewer and reproduced on the previous export: in `<iframe sandbox="allow-scripts">` (and `allow-scripts allow-same-origin`) "Add word" and Enter left the count at "0 words added here", and the console logged "Blocked form submission … 'allow-forms' permission is not set." | The form became a `div`; "Add word" is `type="button" onClick={add}` and Enter is handled by `onKeyDown` on the blank (`src/Chain.tsx:77`, skipped during IME composition). Validation, error and status code unchanged. | New tests embed the export in three sandboxes; each adds "hello" by button and "there" by Enter, "2 words added here", no blocked-submission message. |
+| 7 | Medium (Writing) | `src/Chain.tsx:122`, `src/words.ts` `canKeepWords` | Reported and reproduced: with storage blocked (sandbox without `allow-same-origin`) the helper still said "Words stay in this browser." | `canKeepWords` probes a real write once on mount; the helper reads "Words clear when you leave this page." when it fails. | Tests check the hint against the frame's own storage probe in each of the three sandboxes. |
+| 8 | Low (test) | `tests/interactions.mjs` "Start a new sentence" check | Failed once on rerun: focus moves one animation frame after the click and the check read it immediately (a debug run showed focus on the blank at 50 ms). | The test now waits up to 2 s for focus; the app is unchanged. | Passes. |
+
 No open findings remain in the stated scope.
 
 ## Verification
@@ -51,7 +57,10 @@ Commands run on the final source (Node 24.21.0, npm 11.19.0):
   `dist/assets/index-*.css` (≈5.6 kB), `dist/assets/index-*.js` (≈148 kB), plus `favicon.svg`, `og.png`.
 - `node tests/interactions.mjs --shots test/scratch/shots` with Playwright 1.64.1 and its
   Chromium headless shell (system libraries for Chromium were extracted outside the repository):
-  **30/30 checks passed**. The export is served under `/ipfs/site/` to prove relative URLs.
+  **36/36 checks passed**. The export is served under `/ipfs/site/` to prove relative URLs, and
+  also embedded in a parent page as `<iframe sandbox="…">` (served with
+  `Access-Control-Allow-Origin: *`) for the three sandbox checks. Before the fix the same test file
+  against the previous export gave 31/36: both sandbox findings failed as reported.
 - `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste`: **16/16 passed**
   (render, layout, targets, contrast, casing, tracking, eyebrows, type-sizes, type-faces, glyphs,
   slogans, repetition, copy-budget 19 prose words at 390 and 1440, chrome, motion, share).
