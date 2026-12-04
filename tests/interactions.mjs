@@ -40,9 +40,36 @@ if (shots) await mkdir(shots, { recursive: true });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const yaw = (c) => c.evaluate((el) => Number(el.dataset.yaw));
 const pitch = (c) => c.evaluate((el) => Number(el.dataset.pitch));
-// Counts painted pixels on the canvas, so a blank scene fails.
-const inked = (c) => c.evaluate((el) => { const d = el.getContext("2d").getImageData(0, 0, el.width, el.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; });
+const spinning = (c) => c.evaluate((el) => el.dataset.spinning === "true");
+// Counts painted pixels on the canvas, so a blank scene fails, and sorts them into the island's colours.
+const inks = (c) => c.evaluate((el) => {
+  const d = el.getContext("2d").getImageData(0, 0, el.width, el.height).data;
+  const n = { painted: 0, green: 0, sand: 0, rock: 0, lava: 0 };
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 250) { if (d[i + 3] > 0) n.painted++; continue; }
+    n.painted++;
+    const [r, g, b] = [d[i], d[i + 1], d[i + 2]];
+    if (g > r + 40 && g > b + 40) n.green++;
+    else if (r > 230 && g > 180 && b < 190 && b > 80) n.sand++;
+    else if (r > 200 && g > 140 && g < 180 && b > 100 && b < 140) n.rock++;
+    else if (r > 230 && g < 110 && b < 80) n.lava++;
+  }
+  return n;
+});
 const sunCentre = async (c) => { const box = await c.boundingBox(); const s = (await c.getAttribute("data-sun")) || ""; if (!s) return null; const [x, y, w, h] = s.split(",").map(Number); return { x: box.x + x + w / 2, y: box.y + y + h / 2 }; };
+// Text a sighted visitor can see: any text node with a box wider than the 1px screen-reader clip.
+const visibleText = (page) => page.evaluate(() => {
+  const out = [];
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const n = walk.currentNode;
+    if (!n.textContent.trim() || n.parentElement.closest("noscript")) continue;
+    // The text's own box can spill past a 1px clip, so measure the element that clips it.
+    const r = n.parentElement.getBoundingClientRect();
+    if (r.width > 1 && r.height > 1) out.push(n.textContent.trim());
+  }
+  return out;
+});
 const watch = (page, problems) => {
   page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
   page.on("pageerror", (e) => problems.push(e.message));
@@ -52,7 +79,7 @@ const watch = (page, problems) => {
 
 const browser = await chromium.launch();
 try {
-  // Reduced motion: the opening view holds still, which also gives the reference view for Reset.
+  // Reduced motion: the opening view holds still, and stays still after a drag.
   const still = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
   const sp = await still.newPage();
   await sp.goto(url);
@@ -61,10 +88,20 @@ try {
   await sp.waitForFunction(() => document.querySelector("canvas")?.dataset.yaw);
   const startYaw = await yaw(sc);
   const startPitch = await pitch(sc);
-  check("reduced motion: Spin starts off", (await sp.getByRole("button", { name: "Spin" }).getAttribute("aria-pressed")) === "false");
+  check("reduced motion: spin starts off", !(await spinning(sc)));
   await wait(500);
   check("reduced motion: the island holds still", (await yaw(sc)) === startYaw);
-  check("reduced motion: no transition on buttons", (await sp.getByRole("button", { name: "Reset view" }).evaluate((el) => getComputedStyle(el).transitionDuration)) === "0s");
+  const sb = await sc.boundingBox();
+  await sp.mouse.move(sb.x + 700, sb.y + 700);
+  await sp.mouse.down();
+  await sp.mouse.move(sb.x + 600, sb.y + 700, { steps: 4 });
+  await sp.mouse.up();
+  const draggedStill = await yaw(sc);
+  await wait(300);
+  check("reduced motion: no spin after a drag", draggedStill !== startYaw && !(await spinning(sc)) && (await yaw(sc)) === draggedStill);
+  await sp.mouse.dblclick(sb.x + 20, sb.y + sb.height - 20);
+  await wait(300);
+  check("reduced motion: a reset returns the view but does not start the spin", (await yaw(sc)) === startYaw && !(await spinning(sc)));
   await still.close();
 
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -86,14 +123,18 @@ try {
   check("head has title, description, og:title, og:image, favicon", Object.values(head).every(Boolean), JSON.stringify(head));
   const og = await page.request.get(new URL(head.ogImage, url).href);
   check("og:image and favicon resolve under a subpath", og.ok() && (await page.request.get(new URL(head.icon, url).href)).ok());
-  check("no visible headline: the only heading is the name", (await page.locator("h1, h2, h3").allTextContents()).join("|") === "changeme");
+  // The wishes: no visible title, no hint line, no buttons.
+  const seen = await visibleText(page);
+  check("no visible title or hint: the page shows no text outside the canvas", seen.length === 0, JSON.stringify(seen));
+  check("no buttons", (await page.locator("button, [role=button]").count()) === 0);
+  check("the name stays as a screen-reader heading", (await page.locator("h1").allTextContents()).join("|") === "changeme");
   check("no form, password or key fields", (await page.locator("form, input, textarea, select").count()) === 0);
 
-  const ink = await inked(canvas);
-  check("the scene is drawn (canvas has ink)", ink > 20000, `${ink} painted pixels`);
+  const ink = await inks(canvas);
+  check("the scene is drawn (canvas has ink)", ink.painted > 20000, `${ink.painted} painted pixels`);
+  check("the island is coloured: grass, sand, rock and lava all show", ink.green > 5000 && ink.sand > 1000 && ink.rock > 1000 && ink.lava > 50, JSON.stringify(ink));
   check("the sun is in the opening view", !!(await sunCentre(canvas)), await canvas.getAttribute("data-sun"));
-  const spin = page.getByRole("button", { name: "Spin" });
-  check("Spin starts on", (await spin.getAttribute("aria-pressed")) === "true");
+  check("spin starts on", await spinning(canvas));
   const y0 = await yaw(canvas);
   await wait(600);
   const y1 = await yaw(canvas);
@@ -116,11 +157,13 @@ try {
   check("dragging right turns the island", Math.abs(after - (before - 160 * 0.009)) < 0.12, `${before.toFixed(3)} -> ${after.toFixed(3)}`);
   check("dragging down tips the view", (await pitch(canvas)) > startPitch + 0.2, String(await pitch(canvas)));
   check("grab cursor state while dragging, cleared after", grabbing === "true" && (await canvas.getAttribute("data-grabbing")) === null);
-  check("dragging stops the spin", (await spin.getAttribute("aria-pressed")) === "false");
+  check("dragging stops the spin", !(await spinning(canvas)));
   const held = await yaw(canvas);
   await wait(300);
-  check("after a drag the view holds still", (await yaw(canvas)) === held);
+  check("right after a drag the view holds still", (await yaw(canvas)) === held);
   check("a drag does not make the sun wink", (await canvas.getAttribute("data-winking")) === "false");
+  await wait(1500);
+  check("the drift stays stopped after a drag (no autoplay restart)", !(await spinning(canvas)) && (await yaw(canvas)) === held);
   // Pitch is clamped so the camera never flips under the sea.
   await page.mouse.move(cx, cy);
   await page.mouse.down();
@@ -128,11 +171,21 @@ try {
   await page.mouse.up();
   check("pitch stops at its lower limit", Math.abs((await pitch(canvas)) - 0.14) < 0.001, String(await pitch(canvas)));
 
-  await page.getByRole("button", { name: "Reset view" }).click();
+  // Double-click off the sun brings back the opening view.
+  await page.mouse.dblclick(box.x + 20, box.y + box.height - 20);
   await page.waitForTimeout(80);
-  check("Reset view returns to the opening view", (await yaw(canvas)) === startYaw && (await pitch(canvas)) === startPitch);
+  // The reset restarts the drift, so the yaw may already have moved on a frame or two.
+  check("double-click returns to the opening view and restarts the drift", Math.abs((await yaw(canvas)) - startYaw) < 0.1 && (await pitch(canvas)) === startPitch && (await spinning(canvas)), `${await yaw(canvas)} ${await pitch(canvas)}`);
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 3, cy);
+  await page.mouse.move(cx + 8, cy, { steps: 2 });
+  await page.mouse.move(cx, cy, { steps: 2 });
+  await page.mouse.up();
+  const resetYaw = await yaw(canvas);
+  check("a tiny drag back to the start stops the drift again", !(await spinning(canvas)));
   const label0 = await canvas.getAttribute("aria-label");
-  check("scene label names direction and sun", /facing (north|south|east|west)/.test(label0) && /sun is/.test(label0), label0);
+  check("scene label names the colours, direction and sun", /colourful island/.test(label0) && /facing (north|south|east|west)/.test(label0) && /sun is/.test(label0), label0);
 
   // Tap the sun
   const sun = await sunCentre(canvas);
@@ -143,26 +196,20 @@ try {
   await page.waitForFunction(() => document.querySelector("canvas")?.dataset.winking === "false", null, { timeout: 3000 }).catch(() => {});
   check("the wink ends by itself", (await canvas.getAttribute("data-winking")) === "false");
   await page.mouse.click(box.x + 20, box.y + box.height - 20);
-  check("clicking the sea does not wink", (await canvas.getAttribute("data-winking")) === "false");
-
-  await spin.click();
-  check("Spin button turns spinning back on", (await spin.getAttribute("aria-pressed")) === "true");
-  const s0 = await yaw(canvas);
-  await wait(300);
-  check("and the island turns again", (await yaw(canvas)) > s0);
-  await spin.click();
+  check("one click on the sea neither winks nor resets", (await canvas.getAttribute("data-winking")) === "false" && (await yaw(canvas)) === resetYaw);
 
   // Keyboard path
   await page.reload();
   await canvas.waitFor();
   await page.keyboard.press("Tab");
   const focused = await page.evaluate(() => ({ tag: document.activeElement?.tagName, outline: getComputedStyle(document.activeElement).outlineStyle }));
-  check("Tab reaches the scene first, with a visible outline", focused.tag === "CANVAS" && focused.outline === "solid", JSON.stringify(focused));
-  check("keyboard focus swaps the hint to keys", (await page.locator(".hint").textContent()) === "Arrow keys orbit. Enter makes the sun wink.");
+  check("Tab reaches the scene, with a visible outline", focused.tag === "CANVAS" && focused.outline === "solid", JSON.stringify(focused));
+  const hint = await page.evaluate(() => { const c = document.querySelector("canvas"); return document.getElementById(c.getAttribute("aria-describedby"))?.textContent ?? ""; });
+  check("the scene's description names drag, arrow keys, Enter and Escape", /arrow keys/.test(hint) && /Enter/.test(hint) && /Escape/.test(hint), hint);
   const k0 = await yaw(canvas);
   await page.keyboard.press("ArrowLeft");
   await page.waitForTimeout(50);
-  check("ArrowLeft turns the island and stops the spin", Math.abs((await yaw(canvas)) - k0 - Math.PI / 16) < 0.05 && (await spin.getAttribute("aria-pressed")) === "false");
+  check("ArrowLeft turns the island and stops the spin", Math.abs((await yaw(canvas)) - k0 - Math.PI / 16) < 0.05 && !(await spinning(canvas)));
   check("a key turn is announced", /^Facing \S+, the smiley sun/.test((await page.locator('[role="status"]').textContent()) ?? ""));
   const p0 = await pitch(canvas);
   await page.keyboard.press("ArrowUp");
@@ -171,9 +218,9 @@ try {
   await page.keyboard.press("Enter");
   await page.waitForTimeout(50);
   check("Enter makes the sun wink", (await canvas.getAttribute("data-winking")) === "true");
-  await page.keyboard.press("Tab");
-  check("Tab then reaches Spin", (await page.evaluate(() => document.activeElement?.textContent)) === "Spin");
-  check("leaving the scene restores the pointer hint", (await page.locator(".hint").textContent()) === "Drag to orbit. Tap the sun.");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(50);
+  check("Escape returns to the opening view", Math.abs((await yaw(canvas)) - startYaw) < 0.1 && (await pitch(canvas)) === startPitch);
 
   // Resize redraws the grid to the new box.
   await page.setViewportSize({ width: 900, height: 700 });
@@ -183,7 +230,7 @@ try {
   check("no console errors or failed requests", problems.length === 0, problems.join(" | "));
   await ctx.close();
 
-  // Phones: first screen, overflow, touch drag and tap.
+  // Phones: first screen, overflow, touch drag, tap and double-tap.
   for (const width of [320, 390]) {
     const phone = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
     const p = await phone.newPage();
@@ -193,19 +240,17 @@ try {
     const c = p.locator("canvas");
     await c.waitFor();
     await p.waitForFunction(() => document.querySelector("canvas")?.dataset.yaw);
-    const m = await p.evaluate(() => {
-      const r = (s) => document.querySelector(s).getBoundingClientRect();
-      return { scrollW: document.documentElement.scrollWidth, scrollH: document.documentElement.scrollHeight, canvas: r("canvas").height, buttons: r(".buttons").bottom, hint: r(".hint").bottom };
-    });
+    const m = await p.evaluate(() => ({ scrollW: document.documentElement.scrollWidth, scrollH: document.documentElement.scrollHeight, canvas: document.querySelector("canvas").getBoundingClientRect().height }));
     check(`${width}: no horizontal or vertical scroll`, m.scrollW <= width && m.scrollH <= 844, JSON.stringify(m));
-    check(`${width}: island, hint and buttons on the first screen`, m.canvas > 500 && m.buttons <= 844 && m.hint <= 844, JSON.stringify(m));
+    check(`${width}: the island fills the first screen`, m.canvas >= 840, JSON.stringify(m));
+    const pi = await inks(c);
+    check(`${width}: the coloured island is on the first screen`, pi.green > 3000 && pi.sand > 300 && pi.rock > 300, JSON.stringify(pi));
     check(`${width}: the sun is in the opening view`, !!(await sunCentre(c)));
     if (shots) await p.screenshot({ path: join(shots, `phone-${width}.png`) });
     const s = await sunCentre(c);
     await p.touchscreen.tap(s.x, s.y);
     await p.waitForTimeout(60);
     check(`${width}: tapping the sun makes it wink`, (await c.getAttribute("data-winking")) === "true", JSON.stringify(s));
-    await p.evaluate(() => { window.__ups = 0; addEventListener("pointerup", () => window.__ups++, true); addEventListener("pointercancel", () => window.__ups++, true); });
     const cb = await c.boundingBox();
     const cdp = await phone.newCDPSession(p);
     const t = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
@@ -217,12 +262,13 @@ try {
     await t("touchEnd");
     await p.waitForTimeout(80);
     check(`${width}: a touch drag turns the island`, Math.abs((await yaw(c)) - (ty0 + 120 * 0.009)) < 0.12, `${ty0} -> ${await yaw(c)}`);
-    const ups = await p.evaluate(() => window.__ups);
-    // Headless Chromium fires no click for a synthetic tap right after a synthetic touch drag (traced:
-    // pointerdown/up reach the button, click does not), so Reset is pressed with a click here.
-    await p.getByRole("button", { name: "Reset view" }).click();
+    await t("touchStart", tx, cb.y + cb.height - 30);
+    await t("touchEnd");
+    await p.waitForTimeout(90);
+    await t("touchStart", tx, cb.y + cb.height - 30);
+    await t("touchEnd");
     await p.waitForTimeout(80);
-    check(`${width}: after a touch drag, Reset view resets`, (await yaw(c)) === ty0, JSON.stringify({ ups, yaw: await yaw(c), ty0 }));
+    check(`${width}: a double-tap returns to the opening view`, (await yaw(c)) === ty0, JSON.stringify({ yaw: await yaw(c), ty0 }));
     check(`${width}: no console errors`, errs.length === 0, errs.join(" | "));
     await phone.close();
   }
@@ -245,15 +291,11 @@ try {
     await fp.mouse.move(fb.x + 100, fb.y + fb.height * 0.75, { steps: 5 });
     await fp.mouse.up();
     const dragged = await yaw(fc);
+    await fp.mouse.dblclick(fb.x + 20, fb.y + fb.height - 20);
+    const back = await yaw(fc);
     const fs = await sunCentre(fc);
     if (fs) await fp.mouse.click(fs.x, fs.y);
-    // the sun may have moved with the drag; reset and click again if needed
-    if ((await fc.getAttribute("data-winking")) !== "true") {
-      await f.getByRole("button", { name: "Reset view" }).click();
-      const again = await sunCentre(fc);
-      await fp.mouse.click(again.x, again.y);
-    }
-    check(`sandbox="${sandbox}": drag turns and the sun winks`, dragged !== fy && (await fc.getAttribute("data-winking")) === "true" && errs.length === 0, JSON.stringify({ fy, dragged, w: await fc.getAttribute("data-winking"), errs }));
+    check(`sandbox="${sandbox}": drag turns, double-click resets, the sun winks`, dragged !== fy && back === fy && (await fc.getAttribute("data-winking")) === "true" && errs.length === 0, JSON.stringify({ fy, dragged, back, w: await fc.getAttribute("data-winking"), errs }));
     await fctx.close();
   }
 } finally {

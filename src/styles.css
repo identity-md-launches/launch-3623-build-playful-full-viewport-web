@@ -3,42 +3,54 @@
   /* Primitives */
   --blue-200: #bfe3ff;
   --blue-800: #0f4c81;
+  --teal-700: #00707f;
   --white: #ffffff;
+  --slate-500: #5d6f80;
   --black: #000000;
-  --slate-700: #33475b;
+  --sand-200: #ffe9a8;
+  --sand-400: #f5c45e;
+  --sand-900: #7a4b00;
+  --green-300: #7ddc6c;
+  --green-500: #3fae55;
+  --green-900: #0b4d22;
+  --green-700: #0d7a32;
+  --clay-300: #e3a37c;
+  --clay-500: #b56b45;
+  --clay-900: #3f1d0b;
+  --brown-700: #7a4318;
+  --red-500: #ff4f2e;
+  --gold-300: #ffd84a;
 
-  /* Semantic roles (components and the canvas use only these) */
+  /* Semantic roles (the page and the canvas use only these) */
   --color-bg: var(--blue-200);
-  --color-surface: var(--white);
   --color-text: var(--black);
-  --color-text-muted: var(--slate-700);
-  --color-border: var(--black);
-  --color-accent-solid: var(--black);
-  --color-on-accent: var(--white);
   --color-focus: var(--black);
   --color-selection-bg: var(--black);
   --color-selection-text: var(--blue-200);
-  --color-ink: var(--black); /* island, palms, the smiley sun */
-  --color-sea: var(--blue-800); /* waves and the side of the sea slab */
+  --color-ink: var(--black); /* the smiley sun */
+  --color-sea: var(--blue-800); /* deep waves and the side of the sea slab */
+  --color-lagoon: var(--teal-700); /* shallow water around the shore */
   --color-cloud: var(--white); /* clouds */
+  --color-smoke: var(--slate-500); /* volcano smoke */
+  /* Island: each band has a lit tile, a shaded tile and an ink for its characters */
+  --color-sand: var(--sand-200);
+  --color-sand-shade: var(--sand-400);
+  --color-sand-ink: var(--sand-900);
+  --color-grass: var(--green-300);
+  --color-grass-shade: var(--green-500);
+  --color-grass-ink: var(--green-900);
+  --color-rock: var(--clay-300);
+  --color-rock-shade: var(--clay-500);
+  --color-rock-ink: var(--clay-900);
+  --color-lava: var(--red-500);
+  --color-lava-ink: var(--gold-300);
+  --color-frond: var(--green-700);
+  --color-trunk: var(--brown-700);
 
-  /* Type: one monospace family, one bold weight for type, two sizes */
+  /* Type: one monospace family, bold. The page has no visible text of its own; the canvas sizes its
+     characters from 10 to 17px in src/Scene.tsx. */
   --font: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
-  --fs-logo: 1.25rem;
   --fs-body: 1rem;
-  --weight-regular: 400;
-  --weight-bold: 700;
-
-  /* Space */
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 24px;
-  --space-6: 40px;
-  --gutter: var(--space-4);
-
-  --line: 2px solid var(--color-border);
 }
 
 *,
@@ -49,8 +61,6 @@
 
 html {
   -webkit-text-size-adjust: 100%;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
 }
 
 body {
@@ -65,11 +75,6 @@ body {
 ::selection {
   background: var(--color-selection-bg);
   color: var(--color-selection-text);
-}
-
-h1,
-p {
-  margin: 0;
 }
 
 :focus-visible {
@@ -89,32 +94,12 @@ p {
   border: 0;
 }
 
-/* Page frame: name row, the scene filling the rest, controls at the bottom. Exactly one viewport tall. */
+/* Page frame: the scene is the whole page, exactly one viewport tall. */
 .page {
   block-size: 100vh;
   block-size: 100dvh;
-  min-block-size: 30rem;
+  min-block-size: 18rem;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-}
-
-.top {
-  display: flex;
-  align-items: baseline;
-  padding: var(--space-3) var(--gutter) 0;
-}
-
-.logo {
-  font-size: var(--fs-logo);
-  font-weight: var(--weight-bold);
-  line-height: 1.2;
-  letter-spacing: -0.02em;
-}
-
-.stage {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  min-block-size: 0;
 }
 
 /* The scene: a canvas the size of its box. Its character grid is sized in src/Scene.tsx. */
@@ -143,79 +128,4 @@ p {
 
 .scene-canvas:focus-visible {
   outline-offset: -6px;
-}
-
-/* Controls: the direction sits beside the buttons that change the same view. */
-.controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3) var(--space-5);
-  padding: var(--space-2) var(--gutter) var(--space-4);
-}
-
-.hint {
-  font-weight: var(--weight-bold);
-  text-wrap: pretty;
-}
-
-.buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-}
-
-.btn {
-  font: inherit;
-  font-size: var(--fs-body);
-  font-weight: var(--weight-bold);
-  color: var(--color-text);
-  background: var(--color-surface);
-  border: var(--line);
-  border-radius: 0;
-  min-block-size: 44px;
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-  transition-property: background-color, color, scale;
-  transition-duration: 0.12s;
-  transition-timing-function: ease-out;
-}
-
-/* A pressed toggle is filled solid: the state is in the fill and in aria-pressed, not colour alone. */
-.btn[aria-pressed="true"] {
-  background: var(--color-accent-solid);
-  color: var(--color-on-accent);
-}
-
-@media (hover: hover) {
-  .btn:hover {
-    background: var(--color-bg);
-    color: var(--color-text);
-  }
-}
-
-.btn:active {
-  scale: 0.96;
-}
-
-@media (min-width: 48rem) {
-  :root {
-    --gutter: var(--space-6);
-  }
-  .top {
-    padding-block-start: var(--space-4);
-  }
-  .controls {
-    padding-block-end: var(--space-5);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .btn {
-    transition-duration: 0s;
-  }
-  .btn:active {
-    scale: none;
-  }
 }

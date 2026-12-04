@@ -1,14 +1,15 @@
-# changeme: ASCII island
+# changeme: colourful ASCII island
 
 A playful, full-viewport page for changeme. A 3D island drawn in bold ASCII characters floats on
-a round slab of sea, and you drag it to orbit. The sun is a big ASCII smiley with no box around it.
-Tap it and it winks. There is no headline.
+a round slab of sea under a big ASCII smiley sun. The island is in colour: a sandy beach, green
+hills, clay volcano slopes and a crater of bubbling red lava with grey smoke rising from it, each
+character on a solid colour tile so the island stands out against the light blue sky. There is no
+visible title, hint or button: the scene is the whole page.
 
-- Light blue `#BFE3FF` page, black ink, white buttons, 2px black lines and monospace type, after
-  the fivewords visual reference.
-- Drag (mouse, pen or touch) to orbit, or focus the scene and use the arrow keys. Enter or Space
-  makes the sun wink. **Spin** turns the island on its own (off by default with reduced motion),
-  and **Reset view** returns to the opening view.
+- Light blue `#BFE3FF` page, bold monospace type, after the fivewords visual reference.
+- The island drifts round on arrival (not with reduced motion). Drag it (mouse, pen or touch) to
+  orbit; that also stops the drift. Tap the sun and it winks. Double-tap anywhere else to return to
+  the opening view. With the scene focused: arrow keys orbit, Enter or Space winks, Escape resets.
 - Nothing is stored or sent anywhere. There are no wallet, signing, key or password fields:
   wallet interaction belongs to the separate changeme bar.
 - Works inside an iframe sandboxed with only `allow-scripts` (tested).
@@ -48,32 +49,35 @@ IMD_PLAYWRIGHT=/path/to/playwright/index.mjs npm run test:interactions
 ```
 
 `tests/interactions.mjs` serves `dist/` under a subpath (`/ipfs/site/`) and drives it in Chromium.
-It covers: drag to orbit (mouse and emulated touch), the pitch limit, Spin and Reset view, tap and
-click on the sun, the keyboard path, resize, reduced motion, first screen and overflow at 320 and
-390, and the page inside sandboxed iframes. Playwright is not a project dependency: install it
+It covers: no visible text or buttons, the island's colours, the drift, drag to orbit (mouse and
+emulated touch), the pitch limit, double-tap and Escape reset, tap and click on the sun, the
+keyboard path, resize, reduced motion, first screen and overflow at 320 and 390, and the page
+inside sandboxed iframes. Playwright is not a project dependency: install it
 outside the repository and point `IMD_PLAYWRIGHT` at its `index.mjs`.
 
 ## Results recorded for this build
 
-Run on the final source, 2026-12-03 (details in [VALIDATION.md](VALIDATION.md)):
+Run on the final source, 2026-12-04 (details in [VALIDATION.md](VALIDATION.md)):
 
 | Command | Result |
 | --- | --- |
-| `npm run build` (runs `tsc --noEmit` then `vite build`) | passed, no type errors; `dist/index.html`, one CSS and one JS asset |
+| `npm ci` | installed from the lockfile |
+| `npm run build` (runs `tsc --noEmit` then `vite build`) | passed, no type errors; `dist/index.html`, one CSS and one JS asset, `favicon.svg`, `og.png` |
 | `npm run typecheck` | passed |
-| `node tests/interactions.mjs` (Playwright, Chromium) | 51/51 checks passed |
+| `node tests/interactions.mjs` (Playwright 1.64, Chromium) | 56/56 checks passed |
 | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` | 16/16 checks passed |
 
 Limitations: checked in Chromium only. WebKit/Safari, Firefox, a screen reader, native browser
-zoom and physical touch devices were not tested. After an emulated touch drag, an emulated tap on
-a button fired no click in headless Chromium, so the test presses Reset with a click there (see
-VALIDATION.md, finding 5).
+zoom and physical touch devices were not tested. The wish removed the buttons, so there is no
+visible pause control for the drift: dragging or turning the island is the pause.
 
 ## Files
 
-- `src/App.tsx`: page frame (name, stage)
-- `src/Scene.tsx`: the canvas, drag, keyboard, spin, wink, and the hint and buttons
-- `src/island.ts`: terrain, lighting, ray-marched character renderer, sun and clouds (pure, no DOM)
+- `src/App.tsx`: page frame (screen-reader heading, scene)
+- `src/Scene.tsx`: the canvas, colour tiles, drag, keyboard, drift, wink, reset and the
+  screen-reader description
+- `src/island.ts`: terrain, lighting, colour bands, ray-marched character renderer, palms, smoke,
+  sun and clouds (pure, no DOM)
 - `src/face.ts`: the smiley's two ASCII states
 - `src/styles.css`: tokens and all styles
 - `DESIGN.md`: design system of the final source; `VALIDATION.md`: review and check record

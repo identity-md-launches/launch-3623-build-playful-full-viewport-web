@@ -4,14 +4,33 @@ import { FACE_OPEN, FACE_WINK } from "./face";
 
 export type View = { yaw: number; pitch: number; time: number; wink: boolean };
 
-/** Ink of a cell: what colour it is drawn in. */
-export const INK = { none: 0, land: 1, water: 2, cloud: 3, sun: 4 } as const;
+/** Ink of a cell: what colour its character is drawn in. */
+export const INK = {
+  none: 0,
+  water: 1,
+  shallow: 2,
+  cloud: 3,
+  sun: 4,
+  sand: 5,
+  grass: 6,
+  rock: 7,
+  lava: 8,
+  frond: 9,
+  trunk: 10,
+  smoke: 11,
+} as const;
+export const INK_COUNT = 12;
+
+/** Tile of a cell: the solid colour block painted behind its character, so the island reads as a coloured shape. */
+export const TILE = { none: 0, sandLit: 1, sandShade: 2, grassLit: 3, grassShade: 4, rockLit: 5, rockShade: 6, lava: 7 } as const;
+export const TILE_COUNT = 8;
 
 export type Frame = {
   cols: number;
   rows: number;
   chars: string[];
   ink: Uint8Array;
+  tile: Uint8Array;
   /** The face of the sun in cell units, or null while it is out of view. */
   sun: { col: number; row: number; width: number; height: number } | null;
 };
@@ -52,6 +71,14 @@ const gauss = (x: number, z: number, cx: number, cz: number, w: number) =>
   Math.exp(-((x - cx) ** 2 + (z - cz) ** 2) / w);
 
 const ISLAND_SCALE = 1.3; // the shapes below are drawn for a unit island, then scaled up
+// The volcano's crater, in world units: lava fills it, smoke rises from it.
+const CRATER = [0.16 * ISLAND_SCALE, -0.12 * ISLAND_SCALE] as const;
+const CRATER_RADIUS = 0.2;
+const LAVA_LINE = 0.6; // the crater only fills with lava above this height
+// Height bands for the island's colours.
+const BEACH_TOP = 0.05;
+const ROCK_LINE = 0.5;
+const SHADE_BELOW = 0.38; // sunlight under this paints the darker tile of a band
 
 function rawHeight(wx: number, wz: number): number {
   const x = wx / ISLAND_SCALE;
@@ -129,6 +156,8 @@ export function buildTerrain(): Terrain {
 }
 
 const PALM = ["\\|/", " | "];
+const PALM_INK = [INK.frond, INK.trunk];
+const SMOKE = ["o", "O", "()", "( )"];
 const CLOUD = ["  .--.   ", ".(    ).", "(___.__)"];
 const CLOUDS = [
   { azimuth: SUN_AZIMUTH + 1.25, top: 0.1 },
@@ -176,6 +205,7 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
   const n = cols * rows;
   const chars: string[] = new Array(n).fill(" ");
   const ink = new Uint8Array(n);
+  const tile = new Uint8Array(n);
   const depth = new Float32Array(n).fill(Infinity);
 
   const cp = Math.cos(v.pitch);
@@ -200,7 +230,7 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
   const uz = rx * fy;
 
   // Wide screens fit the whole sea; tall ones zoom in until the island spans the width.
-  const focal = W > H ? Math.min(W * 1.2, H * 1.45) : Math.min(W * 1.8, H * 1.0);
+  const focal = W > H ? Math.min(W * 1.2, H * 1.45) : Math.min(W * 2.3, H * 1.05);
   // Lens shift: on wide screens the island sits low and the sky gets the top; on tall ones the sun
   // fills the top third, so the island sits a little below the middle.
   const shift = H * (W > H ? 0.12 : 0.1);
@@ -302,14 +332,30 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
         const dark = 1 - lit;
         let ch = LAND_RAMP[Math.min(LAND_RAMP.length - 1, Math.floor(dark * LAND_RAMP.length))];
         if (hy < 0.012) ch = lit > 0.4 ? "." : ","; // wet sand at the waterline
+        const shade = lit < SHADE_BELOW;
+        const crater = Math.hypot(hx - CRATER[0], hz - CRATER[1]) < CRATER_RADIUS && hy > LAVA_LINE;
+        if (crater) {
+          // Lava: bubbles flicker while the island spins.
+          ch = Math.sin(hx * 70 + hz * 50 + v.time * 6) > 0 ? "^" : "*";
+          ink[cell] = INK.lava;
+          tile[cell] = TILE.lava;
+        } else if (hy < BEACH_TOP) {
+          ink[cell] = INK.sand;
+          tile[cell] = shade ? TILE.sandShade : TILE.sandLit;
+        } else if (hy > ROCK_LINE) {
+          ink[cell] = INK.rock;
+          tile[cell] = shade ? TILE.rockShade : TILE.rockLit;
+        } else {
+          ink[cell] = INK.grass;
+          tile[cell] = shade ? TILE.grassShade : TILE.grassLit;
+        }
         chars[cell] = ch;
-        ink[cell] = INK.land;
       } else if (kind === 2) {
         const shallow = heightAt(t, hx, hz) > -0.07;
         const s = Math.sin(hx * 13 + hz * 4 + v.time * 1.7) + Math.sin(hz * 12 - hx * 6 - v.time * 1.2);
         const rim = hx * hx + hz * hz > (SEA_RADIUS - 0.04) ** 2;
         chars[cell] = rim ? "~" : shallow ? (s > -0.4 ? "~" : " ") : s > 1.15 ? "~" : s > 0.55 ? "-" : " ";
-        ink[cell] = INK.water;
+        ink[cell] = shallow && !rim ? INK.shallow : INK.water;
       } else {
         chars[cell] = hy > -0.02 ? "=" : i % 2 ? "|" : " ";
         ink[cell] = INK.water;
@@ -340,7 +386,7 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
         const cell = row * cols + col;
         if (depth[cell] < dist - 0.08) return;
         chars[cell] = ch;
-        ink[cell] = INK.land;
+        ink[cell] = PALM_INK[k];
       });
     });
   }
@@ -360,12 +406,34 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
       });
     });
   };
+  // Smoke: puffs rising from the crater into empty sky, drifting as the island spins.
+  {
+    const peak = heightAt(t, CRATER[0], CRATER[1]) + 0.05;
+    const qx = CRATER[0] - C[0];
+    const qy = peak - C[1];
+    const qz = CRATER[1] - C[2];
+    const zc = qx * fx + qy * fy + qz * fz;
+    if (zc > 0.1) {
+      const sx = ((qx * rx + qz * rz) / zc) * focal + W / 2;
+      const sy = H / 2 + shift - ((qx * ux + qy * uy + qz * uz) / zc) * focal;
+      const phase = (v.time * 0.8) % 1;
+      SMOKE.forEach((puff, k) => {
+        const rise = (k + phase) * 1.6;
+        const col = Math.round(sx / cellW + Math.sin(v.time * 0.9 + k) * 1.2 + k * 0.6 - puff.length / 2);
+        stamp([puff], col, Math.round(sy / cellH - rise), INK.smoke);
+      });
+    }
+  }
+
   const lift = (v.pitch - START.pitch) * H * 0.6; // looking down pushes the sky up and out of view
 
   let sun: Frame["sun"] = null;
   const sunX = skyX(SUN_AZIMUTH, v.yaw);
   const art = sunArt(v.wink, Math.floor(v.time * 1.5) % 2 === 0);
-  const sunCol = Math.round((W / 2 + sunX * W * 0.62) / cellW - art[0].length / 2);
+  // How far the sky spreads across the screen. On narrow screens it tightens so the whole sun, rays
+  // included, fits in the opening view (the sun sits about 0.35 of the way out there).
+  const spread = Math.min(W * 0.62, (W / 2 - (art[0].length * cellW) / 2 - cellW) / 0.4);
+  const sunCol = Math.round((W / 2 + sunX * spread) / cellW - art[0].length / 2);
   const sunRow = Math.round((H * 0.035 - lift) / cellH);
   if (Math.abs(sunX) < 1.6) {
     stamp(art, sunCol, sunRow, INK.sun);
@@ -375,11 +443,11 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
   for (const cloud of CLOUDS) {
     const x = skyX(cloud.azimuth + v.time * 0.03, v.yaw);
     if (Math.abs(x) > 1.6) continue;
-    const col = Math.round((W / 2 + x * W * 0.62) / cellW - CLOUD[0].length / 2);
+    const col = Math.round((W / 2 + x * spread) / cellW - CLOUD[0].length / 2);
     stamp(CLOUD, col, Math.round((H * cloud.top - lift) / cellH), INK.cloud);
   }
 
-  return { cols, rows, chars, ink, sun };
+  return { cols, rows, chars, ink, tile, sun };
 }
 
 /** Compass words for the way the camera faces; north is -z, east is +x. */

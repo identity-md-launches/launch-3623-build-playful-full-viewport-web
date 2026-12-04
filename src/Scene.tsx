@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { INK, START, buildTerrain, clampPitch, facing, renderFrame, sunPlace, type Frame } from "./island";
+import {
+  INK,
+  INK_COUNT,
+  START,
+  TILE,
+  TILE_COUNT,
+  buildTerrain,
+  clampPitch,
+  facing,
+  renderFrame,
+  sunPlace,
+  type Frame,
+} from "./island";
 
 const SPIN_SPEED = 0.22; // radians per second
 const DRAG_YAW = 0.009; // radians per CSS pixel
@@ -7,20 +19,53 @@ const DRAG_PITCH = 0.005;
 const KEY_YAW = Math.PI / 16;
 const KEY_PITCH = 0.08;
 const WINK_MS = 1400;
+const DOUBLE_TAP_MS = 450;
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** Ink colours are read from the CSS tokens, so the canvas and the page share one palette. */
-function readInks(el: Element): string[] {
+type Palette = { inks: string[]; tiles: string[] };
+
+/** Canvas colours are read from the CSS tokens, so the canvas and the page share one palette. */
+function readPalette(el: Element): Palette {
   const css = getComputedStyle(el);
   const get = (name: string) => css.getPropertyValue(name).trim();
-  const out: string[] = [];
-  out[INK.land] = get("--color-ink");
-  out[INK.water] = get("--color-sea");
-  out[INK.cloud] = get("--color-cloud");
-  out[INK.sun] = get("--color-ink");
-  return out;
+  const inks: string[] = new Array(INK_COUNT).fill("");
+  inks[INK.water] = get("--color-sea");
+  inks[INK.shallow] = get("--color-lagoon");
+  inks[INK.cloud] = get("--color-cloud");
+  inks[INK.smoke] = get("--color-smoke");
+  inks[INK.sun] = get("--color-ink");
+  inks[INK.sand] = get("--color-sand-ink");
+  inks[INK.grass] = get("--color-grass-ink");
+  inks[INK.rock] = get("--color-rock-ink");
+  inks[INK.lava] = get("--color-lava-ink");
+  inks[INK.frond] = get("--color-frond");
+  inks[INK.trunk] = get("--color-trunk");
+  const tiles: string[] = new Array(TILE_COUNT).fill("");
+  tiles[TILE.sandLit] = get("--color-sand");
+  tiles[TILE.sandShade] = get("--color-sand-shade");
+  tiles[TILE.grassLit] = get("--color-grass");
+  tiles[TILE.grassShade] = get("--color-grass-shade");
+  tiles[TILE.rockLit] = get("--color-rock");
+  tiles[TILE.rockShade] = get("--color-rock-shade");
+  tiles[TILE.lava] = get("--color-lava");
+  return { inks, tiles };
 }
+
+// Draw order: tiles first, then characters back to front.
+const INK_ORDER = [
+  INK.water,
+  INK.shallow,
+  INK.cloud,
+  INK.smoke,
+  INK.sand,
+  INK.grass,
+  INK.rock,
+  INK.lava,
+  INK.trunk,
+  INK.frond,
+  INK.sun,
+];
 
 type Grid = { cols: number; rows: number; cellW: number; cellH: number; font: string; padX: number; padY: number };
 
@@ -30,8 +75,10 @@ export function Scene() {
   const terrain = useRef(buildTerrain());
   const view = useRef({ yaw: START.yaw, pitch: START.pitch, time: 0, wink: false });
   const grid = useRef<Grid | null>(null);
+  const palette = useRef<Palette | null>(null);
   const frame = useRef<Frame | null>(null);
   const drag = useRef<{ id: number; x: number; y: number; yaw: number; pitch: number; moved: boolean } | null>(null);
+  const lastTap = useRef(0);
   const pending = useRef(0);
   const winkTimer = useRef(0);
 
@@ -39,7 +86,6 @@ export function Scene() {
   const [wink, setWink] = useState(false);
   const [place, setPlace] = useState(() => ({ facing: facing(START.yaw), sun: sunPlace(START.yaw) }));
   const [overSun, setOverSun] = useState(false);
-  const [keyboard, setKeyboard] = useState(false);
   const [announce, setAnnounce] = useState("");
   const hintId = useId();
 
@@ -55,12 +101,30 @@ export function Scene() {
     const dpr = el.width / el.clientWidth || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, el.clientWidth, el.clientHeight);
+    const pal = (palette.current ??= readPalette(el));
+
+    // Tiles: one rectangle per run of equal tiles in a row, snapped to whole pixels so no seams show.
+    const x = (c: number) => Math.round(g.padX + c * g.cellW);
+    for (let r = 0; r < f.rows; r++) {
+      const y = Math.round(g.padY + r * g.cellH);
+      let c = 0;
+      while (c < f.cols) {
+        const t = f.tile[r * f.cols + c];
+        let end = c + 1;
+        while (end < f.cols && f.tile[r * f.cols + end] === t) end++;
+        if (t) {
+          ctx.fillStyle = pal.tiles[t];
+          ctx.fillRect(x(c), y, x(end) - x(c), g.cellH);
+        }
+        c = end;
+      }
+    }
+
+    // Characters: one fillText per row and ink; the monospace advance keeps every character in its column.
     ctx.font = g.font;
     ctx.textBaseline = "top";
-    const inks = readInks(el);
-    // One fillText per row and ink: the monospace advance keeps every character in its column.
-    for (const color of [INK.water, INK.cloud, INK.land, INK.sun]) {
-      ctx.fillStyle = inks[color];
+    for (const color of INK_ORDER) {
+      ctx.fillStyle = pal.inks[color];
       for (let r = 0; r < f.rows; r++) {
         let line = "";
         let any = false;
@@ -112,6 +176,7 @@ export function Scene() {
       el.width = Math.round(w * dpr);
       el.height = Math.round(h * dpr);
       grid.current = { cols, rows, cellW, cellH, font, padX: (w - cols * cellW) / 2, padY: (h - rows * cellH) / 2 };
+      palette.current = readPalette(el);
       draw();
     };
     const ro = new ResizeObserver(measure);
@@ -120,7 +185,7 @@ export function Scene() {
     return () => ro.disconnect();
   }, [draw]);
 
-  // Spin: turns the island and rolls the waves. Off by default when motion is reduced.
+  // Spin: turns the island, rolls the waves, bubbles the lava and lifts the smoke.
   useEffect(() => {
     if (!spinning) return;
     let last = performance.now();
@@ -151,6 +216,10 @@ export function Scene() {
 
   useEffect(() => () => window.clearTimeout(winkTimer.current), []);
 
+  // The wish removed the Spin button, so taking hold of the island is the pause: a drag or a key turn
+  // stops the drift for the rest of the visit. Only a deliberate reset starts it again.
+  const hold = () => setSpinning(false);
+
   const winkOnce = () => {
     setWink(true);
     window.clearTimeout(winkTimer.current);
@@ -169,105 +238,114 @@ export function Scene() {
   };
 
   const turn = (dYaw: number, dPitch: number) => {
-    setSpinning(false);
+    hold();
     view.current.yaw += dYaw;
     view.current.pitch = clampPitch(view.current.pitch + dPitch);
     setAnnounce(`Facing ${facing(view.current.yaw)}, ${sunPlace(view.current.yaw)}.`);
     request();
   };
 
+  /** Back to the opening view, drifting again as on arrival (still, with reduced motion). */
   const reset = () => {
-    setSpinning(false);
     view.current.yaw = START.yaw;
     view.current.pitch = START.pitch;
+    setSpinning(!reducedMotion());
+    setAnnounce("Back to the opening view.");
     request();
   };
 
-  const label = `An island drawn in ASCII characters, seen facing ${place.facing}; ${place.sun}${wink ? " and winking" : ""}.`;
+  const label = `A colourful island drawn in ASCII characters, with a smoking volcano, green hills and a sandy beach, seen facing ${place.facing}; ${place.sun}${wink ? " and winking" : ""}.`;
 
   return (
-    <>
-      <div ref={wrap} className="scene">
-        <canvas
-          ref={canvas}
-          className="scene-canvas"
-          role="img"
-          tabIndex={0}
-          aria-label={label}
-          aria-describedby={hintId}
-          data-winking={wink}
-          style={{ cursor: overSun ? "pointer" : undefined }}
-          onPointerDown={(e) => {
-            if (e.button !== 0) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, yaw: view.current.yaw, pitch: view.current.pitch, moved: false };
-          }}
-          onPointerMove={(e) => {
-            const d = drag.current;
-            if (!d || d.id !== e.pointerId) {
-              if (e.pointerType === "mouse") setOverSun(hitsSun(e.clientX, e.clientY));
-              return;
-            }
-            const dx = e.clientX - d.x;
-            const dy = e.clientY - d.y;
-            if (!d.moved && Math.hypot(dx, dy) < 5) return;
-            if (!d.moved) {
-              d.moved = true;
-              setSpinning(false);
-              e.currentTarget.dataset.grabbing = "true";
-            }
-            // Grab the island: dragging right turns it to the right; dragging down tips it toward you.
-            view.current.yaw = d.yaw - dx * DRAG_YAW;
-            view.current.pitch = clampPitch(d.pitch + dy * DRAG_PITCH);
-            request();
-          }}
-          onPointerUp={(e) => {
-            const d = drag.current;
-            drag.current = null;
-            delete e.currentTarget.dataset.grabbing;
-            if (d && !d.moved && hitsSun(e.clientX, e.clientY)) winkOnce();
-          }}
-          onPointerCancel={(e) => {
-            drag.current = null;
-            delete e.currentTarget.dataset.grabbing;
-          }}
-          onPointerLeave={() => setOverSun(false)}
-          onFocus={(e) => setKeyboard(e.currentTarget.matches(":focus-visible"))}
-          onBlur={() => setKeyboard(false)}
-          onKeyDown={(e) => {
-            const moves: Record<string, [number, number]> = {
-              ArrowLeft: [KEY_YAW, 0],
-              ArrowRight: [-KEY_YAW, 0],
-              ArrowUp: [0, KEY_PITCH],
-              ArrowDown: [0, -KEY_PITCH],
-            };
-            const m = moves[e.key];
-            if (m) {
-              e.preventDefault();
-              turn(m[0], m[1]);
-            } else if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              winkOnce();
-            }
-          }}
-        />
-      </div>
-      <div className="controls">
-        <p id={hintId} className="hint">
-          {keyboard ? "Arrow keys orbit. Enter makes the sun wink." : "Drag to orbit. Tap the sun."}
-        </p>
-        <div className="buttons">
-          <button type="button" className="btn" aria-pressed={spinning} onClick={() => setSpinning((s) => !s)}>
-            Spin
-          </button>
-          <button type="button" className="btn" onClick={reset}>
-            Reset view
-          </button>
-        </div>
-        <p className="sr-only" role="status" aria-live="polite">
-          {announce}
-        </p>
-      </div>
-    </>
+    <div ref={wrap} className="scene">
+      <canvas
+        ref={canvas}
+        className="scene-canvas"
+        role="img"
+        tabIndex={0}
+        aria-label={label}
+        aria-describedby={hintId}
+        data-winking={wink}
+        data-spinning={spinning}
+        style={{ cursor: overSun ? "pointer" : undefined }}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, yaw: view.current.yaw, pitch: view.current.pitch, moved: false };
+        }}
+        onPointerMove={(e) => {
+          const d = drag.current;
+          if (!d || d.id !== e.pointerId) {
+            if (e.pointerType === "mouse") setOverSun(hitsSun(e.clientX, e.clientY));
+            return;
+          }
+          const dx = e.clientX - d.x;
+          const dy = e.clientY - d.y;
+          if (!d.moved && Math.hypot(dx, dy) < 5) return;
+          if (!d.moved) {
+            d.moved = true;
+            hold();
+            e.currentTarget.dataset.grabbing = "true";
+          }
+          // Grab the island: dragging right turns it to the right; dragging down tips it toward you.
+          view.current.yaw = d.yaw - dx * DRAG_YAW;
+          view.current.pitch = clampPitch(d.pitch + dy * DRAG_PITCH);
+          request();
+        }}
+        onPointerUp={(e) => {
+          const d = drag.current;
+          drag.current = null;
+          delete e.currentTarget.dataset.grabbing;
+          if (!d) return;
+          if (d.moved) {
+            lastTap.current = 0;
+            return;
+          }
+          if (hitsSun(e.clientX, e.clientY)) {
+            lastTap.current = 0;
+            winkOnce();
+            return;
+          }
+          // Two quick taps anywhere off the sun bring back the opening view.
+          const now = e.timeStamp;
+          if (now - lastTap.current < DOUBLE_TAP_MS) {
+            lastTap.current = 0;
+            reset();
+          } else lastTap.current = now;
+        }}
+        onPointerCancel={(e) => {
+          drag.current = null;
+          delete e.currentTarget.dataset.grabbing;
+        }}
+        onPointerLeave={() => setOverSun(false)}
+        onKeyDown={(e) => {
+          const moves: Record<string, [number, number]> = {
+            ArrowLeft: [KEY_YAW, 0],
+            ArrowRight: [-KEY_YAW, 0],
+            ArrowUp: [0, KEY_PITCH],
+            ArrowDown: [0, -KEY_PITCH],
+          };
+          const m = moves[e.key];
+          if (m) {
+            e.preventDefault();
+            turn(m[0], m[1]);
+          } else if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            winkOnce();
+          } else if (e.key === "Escape" || e.key === "Home") {
+            e.preventDefault();
+            reset();
+          }
+        }}
+      />
+      {/* The wish removed the visible hint; its words stay here for screen readers and keyboard users. */}
+      <p id={hintId} className="sr-only">
+        Drag or use the arrow keys to turn the island; that also stops it drifting. Tap the sun, or press Enter, to
+        make it wink. Double-tap, or press Escape, to return to the opening view.
+      </p>
+      <p className="sr-only" role="status" aria-live="polite">
+        {announce}
+      </p>
+    </div>
   );
 }

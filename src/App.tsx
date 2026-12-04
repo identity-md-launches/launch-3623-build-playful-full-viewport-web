@@ -1,16 +1,12 @@
 import { Scene } from "./Scene";
 
-// Full-viewport frame: the name at the top left, the island filling the middle, its controls below.
-// No headline: the island and its smiley sun are the page.
+// Full-viewport frame: the island fills the whole page. No visible title, hint or buttons; the
+// name stays as a screen-reader heading so the page still has one.
 export function App() {
   return (
-    <div className="page">
-      <header className="top">
-        <h1 className="logo">changeme</h1>
-      </header>
-      <main className="stage">
-        <Scene />
-      </main>
-    </div>
+    <main className="page">
+      <h1 className="sr-only">changeme</h1>
+      <Scene />
+    </main>
   );
 }
