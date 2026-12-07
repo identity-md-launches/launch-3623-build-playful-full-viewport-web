@@ -2,7 +2,14 @@
 // renderer can be tested and reused: build the terrain once, then call renderFrame for each view.
 import { FACE_OPEN, FACE_WINK } from "./face";
 
-export type View = { yaw: number; pitch: number; time: number; wink: boolean };
+export type View = {
+  yaw: number;
+  pitch: number;
+  time: number;
+  wink: boolean;
+  /** Scene time at which each dolphin was last asked to leap (a tap or the D key); -Infinity if never. */
+  leaps: number[];
+};
 
 /** Ink of a cell: what colour its character is drawn in. */
 export const INK = {
@@ -18,12 +25,14 @@ export const INK = {
   frond: 9,
   trunk: 10,
   smoke: 11,
+  dolphin: 12,
+  splash: 13,
 } as const;
-export const INK_COUNT = 12;
+export const INK_COUNT = 14;
 
 /** Tile of a cell: the solid colour block painted behind its character, so the island reads as a coloured shape. */
-export const TILE = { none: 0, sandLit: 1, sandShade: 2, grassLit: 3, grassShade: 4, rockLit: 5, rockShade: 6, lava: 7 } as const;
-export const TILE_COUNT = 8;
+export const TILE = { none: 0, sandLit: 1, sandShade: 2, grassLit: 3, grassShade: 4, rockLit: 5, rockShade: 6, lava: 7, dolphin: 8 } as const;
+export const TILE_COUNT = 9;
 
 export type Frame = {
   cols: number;
@@ -33,6 +42,8 @@ export type Frame = {
   tile: Uint8Array;
   /** The face of the sun in cell units, or null while it is out of view. */
   sun: { col: number; row: number; width: number; height: number } | null;
+  /** Each dolphin drawn this frame, in cell units, with whether it is in the air. */
+  dolphins: { index: number; col: number; row: number; width: number; height: number; leaping: boolean }[];
 };
 
 // World: y is up, the island sits on a round slab of sea centred on the origin.
@@ -192,6 +203,74 @@ export function sunArt(wink: boolean, longRays: boolean): string[] {
 }
 export const SUN_FACE_OFFSET = { col: 6, row: 2 }; // where the face starts inside sunArt
 export const SUN_FACE_SIZE = { width: FACE_OPEN[0].length, height: FACE_OPEN.length };
+
+// Dolphins: a pod swimming laps of the sea between the shore and the rim. Each one leaps on its own
+// rhythm (every `every` seconds, `offset` into its cycle at time 0) and whenever it is asked to.
+// Angles use the camera's convention: x = r·sin(a), z = r·cos(a).
+export const DOLPHINS = [
+  { radius: 1.47, start: START.yaw - 0.22, speed: 0.17, every: 8.5, offset: 0.85 }, // mid-leap at time 0
+  { radius: 1.58, start: START.yaw + 0.02, speed: 0.17, every: 10.5, offset: 5.4 }, // follows the first
+  { radius: 1.5, start: START.yaw - 1.3, speed: -0.14, every: 7.5, offset: 3.1 }, // laps the other way
+];
+export const LEAP_SECONDS = 1.7;
+const LEAP_HEIGHT = 0.5;
+const SPLASH_PART = 0.2; // the first and last fifth of a leap throw up a splash
+
+/** How far through a leap dolphin i is at time t (0 to 1), or -1 while it swims. */
+export function leapPhase(i: number, time: number, leapAt: number): number {
+  const d = DOLPHINS[i];
+  const asked = time - leapAt;
+  if (asked >= 0 && asked < LEAP_SECONDS) return asked / LEAP_SECONDS;
+  const own = (((time + d.offset) % d.every) + d.every) % d.every;
+  return own < LEAP_SECONDS ? own / LEAP_SECONDS : -1;
+}
+
+// Art faces right; mirror() turns it round. Every character but the wake's "~" sits on the body tile,
+// so each pose reads as a filled silhouette: tail flukes, a swept-back dorsal fin, an eye and a beak.
+const lines = (text: string) => text.split("\n").slice(1, -1);
+const DOLPHIN_SWIM = lines(String.raw`
+     |\
+~~.-'::'-.
+`);
+const DOLPHIN_RISE = lines(String.raw`
+              _.o=
+         |\_.'::::)
+     _.-'::::.-'
+ \_.-::::.-''
+ />-''
+`);
+const DOLPHIN_TOP = lines(String.raw`
+          |\
+\     .-'':''''-._
+ >===:::::::::::o::=-
+/      '-.:::::.-'
+`);
+const DOLPHIN_DIVE = lines(String.raw`
+ \>-..
+ /  '-::::-.._|\
+       '-.:::::::.
+           '-.::::)
+              ''o=
+`);
+const SPLASH = [" . ' . ", "' \\|/ '"];
+const MIRROR: Record<string, string> = { "/": "\\", "\\": "/", "(": ")", ")": "(", "<": ">", ">": "<", "`": "'", "'": "`" };
+const mirror = (art: string[]) => {
+  const w = Math.max(...art.map((r) => r.length));
+  return art.map((r) => [...r.padEnd(w)].reverse().map((c) => MIRROR[c] ?? c).join(""));
+};
+const DOLPHIN_ART = {
+  right: { swim: DOLPHIN_SWIM, rise: DOLPHIN_RISE, top: DOLPHIN_TOP, dive: DOLPHIN_DIVE },
+  left: { swim: mirror(DOLPHIN_SWIM), rise: mirror(DOLPHIN_RISE), top: mirror(DOLPHIN_TOP), dive: mirror(DOLPHIN_DIVE) },
+};
+
+/** A dolphin's place in the world at time t, and its phase through a leap (-1 while it swims). */
+export function dolphinAt(i: number, time: number, leapAt: number) {
+  const d = DOLPHINS[i];
+  const a = d.start + d.speed * time;
+  const u = leapPhase(i, time, leapAt);
+  const y = u < 0 ? 0 : 4 * LEAP_HEIGHT * u * (1 - u);
+  return { x: d.radius * Math.sin(a), y, z: d.radius * Math.cos(a), angle: a, u };
+}
 
 /** Where something on the horizon at this azimuth sits across the screen, relative to its centre. */
 const skyX = (azimuth: number, yaw: number) => {
@@ -391,6 +470,86 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
     });
   }
 
+  // Dolphins: billboards like the palms, hidden where the island stands in front of them. Bodies get
+  // a solid tile so they read as shapes; the wake and splashes are ink only.
+  const project = (x: number, y: number, z: number) => {
+    const qx = x - C[0];
+    const qy = y - C[1];
+    const qz = z - C[2];
+    const zc = qx * fx + qy * fy + qz * fz;
+    if (zc <= 0.1) return null;
+    return {
+      col: (((qx * rx + qz * rz) / zc) * focal + W / 2) / cellW,
+      row: (H / 2 + shift - ((qx * ux + qy * uy + qz * uz) / zc) * focal) / cellH,
+      dist: Math.hypot(qx, qy, qz),
+    };
+  };
+  const dolphins: Frame["dolphins"] = [];
+  const order = DOLPHINS.map((_, i) => ({ i, p: dolphinAt(i, v.time, v.leaps[i] ?? -Infinity) }))
+    .map((o) => ({ ...o, s: project(o.p.x, o.p.y, o.p.z) }))
+    .sort((a, b) => (b.s?.dist ?? 0) - (a.s?.dist ?? 0)); // far ones first, so near ones overlap them
+  for (const { i, p, s } of order) {
+    if (!s) continue;
+    const step = 0.04 * Math.sign(DOLPHINS[i].speed);
+    const ahead = project(DOLPHINS[i].radius * Math.sin(p.angle + step), p.y, DOLPHINS[i].radius * Math.cos(p.angle + step));
+    const set = DOLPHIN_ART[ahead && ahead.col < s.col ? "left" : "right"];
+    const art = p.u < 0 ? set.swim : p.u < 0.36 ? set.rise : p.u > 0.64 ? set.dive : set.top;
+    const width = Math.max(...art.map((r) => r.length));
+    // A swimming fin sits on the surface; a leaping body is centred on its point in the air.
+    const col0 = Math.round(s.col - width / 2);
+    const row0 = Math.round(p.u < 0 ? s.row - art.length : s.row - art.length / 2);
+    let drawn = false;
+    art.forEach((line, k) => {
+      const row = row0 + k;
+      if (row < 0 || row >= rows) return;
+      // In the air, the gaps inside each row and one cell either side are cleared to the page colour,
+      // so a dolphin crossing the island reads as a cut-out rather than mixing with the land's characters.
+      const first = line.search(/\S/) - 1;
+      const last = line.trimEnd().length;
+      [...line.padEnd(last + 1)].forEach((ch, m) => {
+        const col = col0 + m;
+        if (col < 0 || col >= cols) return;
+        const cell = row * cols + col;
+        if (depth[cell] < s.dist - 0.1) return;
+        if (ch === " ") {
+          if (p.u < 0 || m < first || m > last) return;
+          chars[cell] = " ";
+          ink[cell] = INK.none;
+          tile[cell] = TILE.none;
+          depth[cell] = s.dist;
+          return;
+        }
+        const body = ch !== "~";
+        chars[cell] = ch;
+        ink[cell] = ch === "~" ? INK.splash : INK.dolphin;
+        tile[cell] = body ? TILE.dolphin : TILE.none;
+        depth[cell] = s.dist;
+        drawn = true;
+      });
+    });
+    if (drawn) dolphins.push({ index: i, col: col0, row: row0, width, height: art.length, leaping: p.u >= 0 });
+    // Splash where it leaves the water and where it dives back in.
+    if (p.u >= 0 && (p.u < SPLASH_PART || p.u > 1 - SPLASH_PART)) {
+      const w = project(p.x, 0, p.z);
+      if (w) {
+        const sc = Math.round(w.col - SPLASH[0].length / 2);
+        const sr = Math.round(w.row - SPLASH.length);
+        SPLASH.forEach((line, k) =>
+          [...line].forEach((ch, m) => {
+            const row = sr + k;
+            const col = sc + m;
+            if (ch === " " || row < 0 || row >= rows || col < 0 || col >= cols) return;
+            const cell = row * cols + col;
+            if (depth[cell] < w.dist - 0.1 || tile[cell] === TILE.dolphin) return;
+            chars[cell] = ch;
+            ink[cell] = INK.splash;
+            depth[cell] = w.dist;
+          }),
+        );
+      }
+    }
+  }
+
   // Sky: drawn only into empty cells, so the island always stands in front of the sun and clouds.
   const stamp = (art: string[], col0: number, row0: number, color: number) => {
     art.forEach((line, k) => {
@@ -447,7 +606,7 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
     stamp(CLOUD, col, Math.round((H * cloud.top - lift) / cellH), INK.cloud);
   }
 
-  return { cols, rows, chars, ink, tile, sun };
+  return { cols, rows, chars, ink, tile, sun, dolphins };
 }
 
 /** Compass words for the way the camera faces; north is -z, east is +x. */

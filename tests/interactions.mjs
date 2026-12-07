@@ -38,6 +38,7 @@ const results = [];
 const check = (name, ok, detail = "") => { results.push(ok); console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`); };
 if (shots) await mkdir(shots, { recursive: true });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const canvas_winking = (c) => c.getAttribute("data-winking");
 const yaw = (c) => c.evaluate((el) => Number(el.dataset.yaw));
 const pitch = (c) => c.evaluate((el) => Number(el.dataset.pitch));
 const spinning = (c) => c.evaluate((el) => el.dataset.spinning === "true");
@@ -56,6 +57,8 @@ const inks = (c) => c.evaluate((el) => {
   }
   return n;
 });
+const pods = async (c) => JSON.parse((await c.getAttribute("data-dolphins")) || "[]");
+const clock = async (c) => Number(await c.getAttribute("data-time"));
 const sunCentre = async (c) => { const box = await c.boundingBox(); const s = (await c.getAttribute("data-sun")) || ""; if (!s) return null; const [x, y, w, h] = s.split(",").map(Number); return { x: box.x + x + w / 2, y: box.y + y + h / 2 }; };
 // Text a sighted visitor can see: any text node with a box wider than the 1px screen-reader clip.
 const visibleText = (page) => page.evaluate(() => {
@@ -102,7 +105,64 @@ try {
   await sp.mouse.dblclick(sb.x + 20, sb.y + sb.height - 20);
   await wait(300);
   check("reduced motion: a reset returns the view but does not start the spin", (await yaw(sc)) === startYaw && !(await spinning(sc)));
+  // Dolphins with reduced motion: drawn and still, but a tap still makes one leap, then all is still again.
+  const pod0 = await pods(sc);
+  check("reduced motion: the pod is drawn, one dolphin caught mid-leap", pod0.length >= 2 && pod0.some((d) => d.leaping), JSON.stringify(pod0));
+  const sea0 = await clock(sc);
+  await wait(400);
+  check("reduced motion: the sea and dolphins hold still", (await clock(sc)) === sea0);
+  const swimmer = (await pods(sc)).find((d) => !d.leaping);
+  await sp.mouse.click(sb.x + swimmer.x + swimmer.w / 2, sb.y + swimmer.y + swimmer.h / 2);
+  await wait(450);
+  const jumped = (await pods(sc)).find((d) => d.i === swimmer.i);
+  check("reduced motion: tapping a swimming dolphin makes it leap", jumped?.leaping === true && (await canvas_winking(sc)) === "false", JSON.stringify(jumped));
+  await wait(1700);
+  const sea1 = await clock(sc);
+  await wait(300);
+  check("reduced motion: after the leap the scene is still again", (await clock(sc)) === sea1 && !(await spinning(sc)), `${sea1}`);
   await still.close();
+
+  // Dolphins with motion: they swim and leap on their own, keep swimming after a drag, leap on D, pause on P.
+  const live = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const lp = await live.newPage();
+  const lerrs = [];
+  watch(lp, lerrs);
+  await lp.goto(url);
+  const lc = lp.locator("canvas");
+  await lc.waitFor();
+  await lp.waitForFunction(() => document.querySelector("canvas")?.dataset.dolphins);
+  const lb = await lc.boundingBox();
+  const podBefore = await pods(lc);
+  const tA = await clock(lc);
+  await wait(1500);
+  const podAfter = await pods(lc);
+  check("the dolphins swim: the sea clock runs and they move", (await clock(lc)) > tA + 1 && JSON.stringify(podBefore) !== JSON.stringify(podAfter), JSON.stringify({ podBefore, podAfter }));
+  await lp.mouse.move(lb.x + 720, lb.y + 860);
+  await lp.mouse.down();
+  await lp.mouse.move(lb.x + 640, lb.y + 860, { steps: 4 });
+  await lp.mouse.up();
+  const heldYaw = await yaw(lc);
+  const tB = await clock(lc);
+  await wait(500);
+  check("after a drag the island stops drifting but the dolphins keep swimming", !(await spinning(lc)) && (await yaw(lc)) === heldYaw && (await clock(lc)) > tB + 0.3);
+  await lc.focus();
+  const air = (await pods(lc)).filter((d) => d.leaping).length;
+  await lp.keyboard.press("d");
+  await wait(120);
+  check("the D key sends a dolphin leaping and says so", (await pods(lc)).filter((d) => d.leaping).length > air && /dolphin leaps/.test(await lp.locator("[role=status]").textContent()), JSON.stringify(await pods(lc)));
+  await lp.keyboard.press("p");
+  await wait(1800); // an asked-for leap finishes its arc first
+  const tC = await clock(lc);
+  await wait(400);
+  check("P pauses all motion", (await lc.getAttribute("data-paused")) === "true" && (await clock(lc)) === tC && !(await spinning(lc)));
+  await lp.keyboard.press("p");
+  await wait(400);
+  check("P again restarts the sea and dolphins", (await lc.getAttribute("data-paused")) === "false" && (await clock(lc)) > tC + 0.2);
+  const hint2 = await lp.evaluate(() => document.getElementById(document.querySelector("canvas").getAttribute("aria-describedby")).textContent);
+  check("the description names the dolphin tap, D and P", /Tap a dolphin/.test(hint2) && /press D/.test(hint2) && /Press P/.test(hint2), hint2);
+  check("the label mentions the dolphins", /dolphins/.test(await lc.getAttribute("aria-label")));
+  check("dolphin page: no console errors", lerrs.length === 0, lerrs.join(" | "));
+  await live.close();
 
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
@@ -246,6 +306,8 @@ try {
     const pi = await inks(c);
     check(`${width}: the coloured island is on the first screen`, pi.green > 3000 && pi.sand > 300 && pi.rock > 300, JSON.stringify(pi));
     check(`${width}: the sun is in the opening view`, !!(await sunCentre(c)));
+    const pp = await pods(c);
+    check(`${width}: dolphins, one mid-leap, are on the first screen`, pp.some((d) => d.leaping && d.x + d.w > 0 && d.x < width && d.y + d.h < 844) && pp.length >= 2, JSON.stringify(pp));
     if (shots) await p.screenshot({ path: join(shots, `phone-${width}.png`) });
     const s = await sunCentre(c);
     await p.touchscreen.tap(s.x, s.y);

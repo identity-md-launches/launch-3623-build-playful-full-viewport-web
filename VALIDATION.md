@@ -1,91 +1,84 @@
-# Validation: changeme, colourful ASCII island
+# Validation: changeme, ASCII island with leaping dolphins
 
 This is the worker's own record for this build, not an independent certification.
 
 ## Scope and assumptions
 
-- This job continues the ASCII island page (job 2). The scene, its renderer and its interactions
-  were kept. What the wish asked for, as built:
-  - "remove the changeme title": the visible `h1` is gone. The name stays as a screen-reader-only
-    heading (`src/App.tsx:8`) so the page still has one heading.
-  - "remove the 'drag to orbit and tap the sun' text": the visible hint is gone. Its directions
-    moved into a screen-reader description tied to the canvas by `aria-describedby`
-    (`src/Scene.tsx:342`).
-  - "remove the buttons": Spin and Reset view are gone. Their jobs moved onto the scene itself:
-    drag or a key turn stops the drift, and a double-tap / double-click or Escape returns to the
-    opening view.
-  - "add colors to the island so it stands out": land cells get a solid colour tile behind a
-    darker character, in four bands (sand, grass, rock, lava) with lit and shaded tones. Palms are
-    green and brown, the shallow water is teal, and grey smoke rises from the crater. The sea, sky
-    and sun stay line art so the island is the coloured shape on the page.
+- This job continues the ASCII island page (jobs 2 and 3). The island, the sun, the colours and
+  the earlier interactions were kept; the page still has no visible title, hint or buttons, as the
+  previous wish asked. The new wish, "add dolphins swimming around and jumping out of the water
+  occasionally", was treated as visible page content and built as:
+  - a pod of three ASCII dolphins swimming laps of the sea round the island
+    (`src/island.ts:210`, `DOLPHINS`), shown as a dorsal fin with a white wake while swimming;
+  - each one leaps out of the water on its own 7.5 to 10.5 s rhythm, rising, levelling and
+    diving through three poses, with splashes where it leaves and re-enters the sea;
+  - tapping a dolphin, or pressing D, makes it leap now (added as the page's new playful
+    interaction); P pauses or restarts all motion.
+- The opening frame catches one dolphin at the top of its leap, so the reduced-motion view and
+  the share image (`public/og.png`, retaken from this build at 1200×630 with reduced motion) show it.
+- Title, description and og/twitter tags in `index.html` now name the dolphins.
 - No wallet, signing, key or password UI, and no inputs, forms or buttons at all (tested).
 - Nothing is stored and nothing is fetched at runtime. The export is static: `dist/` with relative
-  URLs (`base: "./"`).
-- Publication is left to the plane, which publishes the committed `dist/`. No publish command was
-  run.
-- `public/og.png` was retaken from the final build (1200×630, reduced motion), so link previews show
-  the coloured island.
+  URLs (`base: "./"`). No publish command was run; the plane publishes the committed `dist/`.
 
 ## Coverage (Better Interface, six domains)
 
 | Domain | Status | Evidence |
 | --- | --- | --- |
-| Accessibility | Checked | The canvas is `role="img"` with a live `aria-label` (colours, direction, sun). It is focusable, with a 2px outline inset 6px (computed `solid` in test). Full keyboard path: arrows orbit, Enter/Space wink, Escape/Home reset, described in the `aria-describedby` text (tested). Key turns and resets are announced in a polite status region. One `h1` (screen-reader only). Reduced motion keeps the island still, including after a reset (tested). No zoom cap. |
-| Layout | Checked | One viewport, no scroll at 320, 390 and 1440 (tested and probed). The canvas is the full 844px height at 320 and 390, and the coloured island and the whole sun are on the first screen (pixel test and screenshots). Resize refits the grid (tested at 900×700). |
-| Writing | Checked | No visible copy, as the wish asks. The screen-reader description and canvas label use plain sentences and name the gestures and keys. No em dashes or emoji (probe). |
-| Typography | Checked | One family, weight 700 on the canvas; the probe found at most 2 DOM sizes. The canvas type scales 10 to 17px with the box. |
-| Colors | Checked | Primitive and semantic tiers; the canvas reads every colour from CSS roles (`readPalette`). Each island band's ink is darker than its tile. The probe measured DOM text contrast as passing. Canvas colour pairs are decorative art and were not measured. |
-| UI | Checked | Flat, no borders or shadows. The drift is a canvas loop that is off under reduced motion and stops as soon as someone drags or turns the island. |
+| Accessibility | Checked | Canvas stays `role="img"`, focusable, with a live `aria-label` that now names the pod of dolphins. The keyboard path gained D (leap) and P (pause/restart all motion), both described in the `aria-describedby` text and announced in the polite status region (tested). Reduced motion: waves, drift and dolphins hold still on arrival (sea clock unchanged over 400ms, tested); a tap on a dolphin still plays that one 1.7s leap and then everything stops again (tested). Autoplay: the sea life runs on after a drag, so P was added as the way to stop all of it (guide, "Autoplay and timed UI"). |
+| Layout | Checked | One viewport, no scroll at 320, 390 and 1440 (tested and probed). At 320 and 390 the leaping dolphin and a swimming one are inside the first screen (box test) and visible in the screenshots; at 1440 and 1200×630 all three are. |
+| Writing | Checked | No visible copy. The description and label use plain sentences; the new title is five words after the name. No em dashes or emoji (probe). |
+| Typography | Checked | Still one family at weight 700 on the canvas; dolphins are characters on the same grid, so they scale with the 10 to 17px type. Probe: type-sizes and type-faces pass. |
+| Colors | Checked | Two new primitives (`--dolphin-300`, `--navy-900`) and three roles (`--color-dolphin`, `--color-dolphin-ink`, `--color-splash`), read by `readPalette`; no colour is hard-coded in canvas code. The dolphin ink is darker than its tile. Canvas colour pairs are decorative and were not measured. |
+| UI | Checked | Flat; dolphins follow the island's tile-plus-ink language. Motion is a canvas loop that stops itself when nothing moves, honours reduced motion and P. |
 
-Unperformed sub-checks: WebKit/Safari and Firefox rendering; a screen-reader session (the
-Playwright role and label checks are not one); native 200% browser zoom; forced-colors mode;
-physical touch devices (touch was emulated through Chromium's CDP); the iframe inside the real
-changeme host (a local parent page with `sandbox` was used instead); contrast of canvas colour pairs.
+Unperformed sub-checks: WebKit/Safari and Firefox rendering; a screen-reader session (Playwright
+role and label checks are not one); native 200% browser zoom; forced-colors mode; physical touch
+devices (touch was emulated); the iframe inside the real changeme host (a local parent page with
+`sandbox` was used instead); contrast of canvas colour pairs.
 
 ## Findings and fixes
 
 | # | Severity | Location | Evidence | Fix | Recheck |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Medium (Layout) | `src/island.ts:435` (`spread`) | With the controls gone the canvas got taller, and the first 390 probe screenshot showed the sun's right rays clipped at the edge. | The sky's horizontal spread tightens on narrow screens so the whole sun fits at the opening view; clouds use the same spread. | `390.png` and the 320 screenshot show the whole sun. Desktop is unchanged (`W × 0.62` still wins). |
-| 2 | Medium (Accessibility, autoplay) | `src/Scene.tsx:221` (`hold`), `:249` (`reset`) | Guide, "Autoplay and timed UI": motion over 5s needs a way to stop it. The wish removed the Spin toggle, and my first draft restarted the drift 4s after every drag, so it could not be stopped. | No timed restart. A drag or key turn stops the drift for the visit; only a deliberate reset restarts it; reduced motion keeps it off throughout. | Tests "the drift stays stopped after a drag" and "reduced motion: a reset ... does not start the spin" pass. Remaining limitation: there is no visible pause control, because the wish removed the buttons. |
-| 3 | Medium (UI) | `src/island.ts:76-77` | The first colour build showed a single red cell for the crater (1440 screenshot): the lava did not read. | `CRATER_RADIUS` 0.12 to 0.2, lava above `LAVA_LINE` 0.6. | The crater shows a row of red tiles with yellow `^`/`*` at 320, 390 and 1440. |
-| 4 | Low (UI) | `src/styles.css:34`, `src/Scene.tsx:36` | White smoke puffs nearly vanished on the light blue sky (screenshot). | Smoke uses its own `--color-smoke` (slate). | Visible in screenshots. |
-| 5 | Medium (Layout) | `src/island.ts:233` (`focal`) | At 390 the island used about two thirds of the width, with empty space around it once the controls were gone. | Tall boxes zoom to `min(W × 2.3, H × 1.05)`. | The island nearly spans the width at 320 and 390. |
-| 6 | Low (Interaction) | `src/Scene.tsx:22` | The sandboxed-iframe double-click reset failed once in a full test run with a 320ms window, then passed on rerun. | Window widened to 450ms, close to common platform defaults. | Several full runs since then passed. |
-| 7 | Low (test) | `tests/interactions.mjs:61` | The first "no visible text" check measured the text's own box, which spills past the 1px screen-reader clip, so it reported the hidden heading as visible. | Measure the clipping element instead. | Reports `[]`. |
+| 1 | Medium (UI) | `src/island.ts:231` (dolphin art) | First draft was thin line art; in the 1440 screenshot the leaping dolphin read as a grey block and the swimmers as `_|\_` marks. | Redrawn as filled silhouettes: every character but the wake sits on the body tile, with flukes, fin, eye and beak. | 1440, 1200×630 and 390 screenshots show recognisable dolphins. |
+| 2 | Medium (Layout) | `src/island.ts:210` (`DOLPHINS`) | In the 390 reduced-motion screenshot the opening leap sat on the island's right edge with its beak cut off by the viewport. Moving it to `START.yaw − 0.4` then put it at x = −33. | Start angle `START.yaw − 0.22`; leap height 0.62 to 0.5. | 390: leaping box x 33 to 172, inside the screen; test "dolphins, one mid-leap, are on the first screen" passes at 320 and 390. |
+| 3 | Medium (UI) | `src/island.ts:507` | Where a leaping dolphin crossed the island (1200×630 shot), island characters showed through the gaps in its outline and the tail read as stray marks. | In the air, gaps inside each row plus one cell either side are cleared to the page colour, cutting the dolphin out like a sticker. | 1200×630 and 390 screenshots: clean silhouette over the beach. |
+| 4 | High (Interaction) | `src/Scene.tsx:214` (`animate`) | Test "reduced motion: tapping a swimming dolphin makes it leap" failed; the sea clock read −0.002. The first rAF timestamp can precede the `performance.now()` taken when the loop starts, so time stepped back, the asked-for leap looked to be in the future, and the loop stopped at once. | `dt` clamped to at least 0 and `last` never moves back. | Test passes; full suite 70/70. |
+| 5 | Medium (Accessibility, autoplay) | `src/Scene.tsx:309` (`togglePause`) | With dolphins swimming on after a drag, the drag was no longer a way to stop all motion (job 3's pause). There are no buttons (the previous wish removed them). | P pauses or restarts everything; reduced motion keeps it all off; both are in the screen-reader description. | Tests "P pauses all motion" and "P again restarts" pass. Limitation: there is still no visible pause control. |
 
-There are no open findings in the stated scope beyond the limitation in finding 2.
+No open findings in the stated scope beyond the limitation in finding 5.
 
 ## Verification
 
-Commands run on the final source (Node 24.22.1), from the repository root:
+Commands run on the final source (Node 24.22.0), from the repository root:
 
-- `npm ci`: installed from the lockfile.
-- `npm run typecheck` (`tsc --noEmit`): passed with no errors.
-- `npm run build` (`tsc --noEmit` then `vite build`): passed. It writes `dist/index.html` (1.35 kB),
-  one CSS asset (2.21 kB), one JS asset (156.28 kB), `favicon.svg` and `og.png`.
-- `node tests/interactions.mjs --shots test/scratch/shots` with Playwright 1.64.0 installed outside
-  the repository (`IMD_PLAYWRIGHT` pointing at it, Chromium from the machine's Playwright cache):
-  **56/56 checks passed**. They cover: head tags, and the og image and favicon resolving under a
-  subpath; no visible text, no buttons, the screen-reader heading, no form/input fields; canvas
-  ink and island colours (grass, sand, rock and lava pixels counted); the drift on arrival; drag
-  to orbit (direction, pitch, grab cursor, stops the drift, stays stopped, no wink); the pitch
-  limit; double-click reset that restarts the drift; the sun click wink and its end; a single sea
-  click neither winking nor resetting; the keyboard path (Tab focus with outline, description
-  text, arrows, announcement, Enter wink, Escape reset); resize; no console errors or failed
-  requests; at 320 and 390 with emulated touch: no scroll, full-height canvas, coloured island and
-  sun on the first screen, sun tap, touch drag, double-tap reset; reduced motion (still on arrival,
-  after a drag and after a reset); and the page in iframes sandboxed with `allow-scripts` and
-  `allow-scripts allow-same-origin`.
+- `npm ci`: installed from the lockfile (no dependency changes in this job).
+- `npm run typecheck` / `npm run build` (`tsc --noEmit` then `vite build`): passed with no type
+  errors. `dist/index.html` 1.39 kB, one CSS asset 2.35 kB, one JS asset about 161 kB,
+  `favicon.svg`, `og.png`.
+- `node tests/interactions.mjs --shots test/scratch/ishots` with Playwright 1.64 from the machine's
+  global install (`IMD_PLAYWRIGHT` pointing at it, Chromium from the machine's Playwright cache):
+  **70/70 checks passed**. The 56 earlier checks (head tags, no visible text or buttons or form
+  fields, island colours, drift, drag, pitch limit, double-click/double-tap reset, sun wink by
+  click/tap/Enter, keyboard path, resize, no console errors, 320/390 first screen and overflow,
+  touch drag, sandboxed iframes) still pass, plus 14 new: the pod drawn with one dolphin mid-leap
+  under reduced motion; the sea still under reduced motion; a tap making a swimming dolphin leap
+  under reduced motion and the scene stilling after; dolphins moving with motion on; dolphins
+  swimming on after a drag stops the drift; D sending a dolphin leaping with an announcement; P
+  pausing and restarting; the description and label naming the dolphins; no console errors; and
+  at 320 and 390 dolphins (one mid-leap) on the first screen.
 - `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste`: **16/16
   checks passed** (render, layout, targets, contrast, casing, tracking, eyebrows, type-sizes,
-  type-faces, glyphs, slogans, repetition, copy-budget, chrome, motion, share). I viewed the 390
-  and 1440 screenshots it wrote, plus my own at 320, 390, 1440 and 1200×630.
+  type-faces, glyphs, slogans, repetition, copy-budget, chrome, motion, share). I viewed its 390
+  screenshot: island, sun and two swimming dolphins on the first screen.
+- Own screenshots viewed: 390×844 and 1440×900 with reduced motion, 1200×630 (became `og.png`),
+  and 390×844 with motion at 0, 1.5, 3 and 4.5 s showing swims and leaps.
 
 Screenshots are in `test/scratch/`, which is removed before submission.
 
 ## Completion
 
-Complete for the stated scope. Limitations: Chromium only; no visible pause control for the drift
-(the wish removed the buttons, so taking hold of the island is the pause); the rendered checks
-listed above as unperformed.
+Complete for the stated scope. Limitations: Chromium only; no visible pause control (P and
+reduced motion are the ways to stop motion, since the previous wish removed the buttons); the
+rendered checks listed above as unperformed.

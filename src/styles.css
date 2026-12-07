@@ -1,4 +1,4 @@
-/* changeme: ASCII island. Tokens first: primitives by hue, semantic roles point at them. */
+/* changeme: ASCII island with dolphins. Tokens first: primitives by hue, semantic roles point at them. */
 :root {
   /* Primitives */
   --blue-200: #bfe3ff;
@@ -20,6 +20,8 @@
   --brown-700: #7a4318;
   --red-500: #ff4f2e;
   --gold-300: #ffd84a;
+  --dolphin-300: #8fb0d6;
+  --navy-900: #0b2340;
 
   /* Semantic roles (the page and the canvas use only these) */
   --color-bg: var(--blue-200);
@@ -46,6 +48,10 @@
   --color-lava-ink: var(--gold-300);
   --color-frond: var(--green-700);
   --color-trunk: var(--brown-700);
+  /* Dolphins: a grey-blue body tile under navy characters; wakes and splashes in white */
+  --color-dolphin: var(--dolphin-300);
+  --color-dolphin-ink: var(--navy-900);
+  --color-splash: var(--white);
 
   /* Type: one monospace family, bold. The page has no visible text of its own; the canvas sizes its
      characters from 10 to 17px in src/Scene.tsx. */

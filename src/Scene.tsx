@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
+  DOLPHINS,
   INK,
   INK_COUNT,
+  LEAP_SECONDS,
   START,
   TILE,
   TILE_COUNT,
   buildTerrain,
   clampPitch,
   facing,
+  leapPhase,
   renderFrame,
   sunPlace,
   type Frame,
@@ -41,6 +44,8 @@ function readPalette(el: Element): Palette {
   inks[INK.lava] = get("--color-lava-ink");
   inks[INK.frond] = get("--color-frond");
   inks[INK.trunk] = get("--color-trunk");
+  inks[INK.dolphin] = get("--color-dolphin-ink");
+  inks[INK.splash] = get("--color-splash");
   const tiles: string[] = new Array(TILE_COUNT).fill("");
   tiles[TILE.sandLit] = get("--color-sand");
   tiles[TILE.sandShade] = get("--color-sand-shade");
@@ -49,6 +54,7 @@ function readPalette(el: Element): Palette {
   tiles[TILE.rockLit] = get("--color-rock");
   tiles[TILE.rockShade] = get("--color-rock-shade");
   tiles[TILE.lava] = get("--color-lava");
+  tiles[TILE.dolphin] = get("--color-dolphin");
   return { inks, tiles };
 }
 
@@ -56,6 +62,7 @@ function readPalette(el: Element): Palette {
 const INK_ORDER = [
   INK.water,
   INK.shallow,
+  INK.splash,
   INK.cloud,
   INK.smoke,
   INK.sand,
@@ -64,6 +71,7 @@ const INK_ORDER = [
   INK.lava,
   INK.trunk,
   INK.frond,
+  INK.dolphin,
   INK.sun,
 ];
 
@@ -73,7 +81,7 @@ export function Scene() {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const terrain = useRef(buildTerrain());
-  const view = useRef({ yaw: START.yaw, pitch: START.pitch, time: 0, wink: false });
+  const view = useRef({ yaw: START.yaw, pitch: START.pitch, time: 0, wink: false, leaps: DOLPHINS.map(() => -Infinity) });
   const grid = useRef<Grid | null>(null);
   const palette = useRef<Palette | null>(null);
   const frame = useRef<Frame | null>(null);
@@ -81,11 +89,17 @@ export function Scene() {
   const lastTap = useRef(0);
   const pending = useRef(0);
   const winkTimer = useRef(0);
+  // The animation loop runs while the island drifts, while the sea is alive, or while an asked-for leap
+  // is in the air (so a tap still makes a dolphin leap with reduced motion or with the sea paused).
+  const drifting = useRef(!reducedMotion());
+  const live = useRef(!reducedMotion());
+  const loop = useRef(0);
 
   const [spinning, setSpinning] = useState(() => !reducedMotion());
   const [wink, setWink] = useState(false);
   const [place, setPlace] = useState(() => ({ facing: facing(START.yaw), sun: sunPlace(START.yaw) }));
-  const [overSun, setOverSun] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [overTarget, setOverTarget] = useState(false);
   const [announce, setAnnounce] = useState("");
   const hintId = useId();
 
@@ -147,6 +161,17 @@ export function Scene() {
           .map((n) => Math.round(n))
           .join(",")
       : "";
+    el.dataset.time = view.current.time.toFixed(3);
+    el.dataset.dolphins = JSON.stringify(
+      f.dolphins.map((d) => ({
+        i: d.index,
+        x: Math.round(d.col * g.cellW + g.padX),
+        y: Math.round(d.row * g.cellH + g.padY),
+        w: Math.round(d.width * g.cellW),
+        h: Math.round(d.height * g.cellH),
+        leaping: d.leaping,
+      })),
+    );
   }, []);
 
   const request = useCallback(() => {
@@ -185,26 +210,44 @@ export function Scene() {
     return () => ro.disconnect();
   }, [draw]);
 
-  // Spin: turns the island, rolls the waves, bubbles the lava and lifts the smoke.
-  useEffect(() => {
-    if (!spinning) return;
+  /** Starts the animation loop if it is not running; it stops itself when nothing is moving. */
+  const animate = useCallback(() => {
+    if (loop.current) return;
     let last = performance.now();
-    let id = 0;
     const tick = (now: number) => {
-      const dt = Math.min(0.1, (now - last) / 1000);
-      last = now;
-      view.current.yaw += dt * SPIN_SPEED;
-      view.current.time += dt;
+      // rAF stamps the frame start, which can be a little before the performance.now() above: never step back.
+      const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
+      last = Math.max(last, now);
+      const v = view.current;
+      const asked = v.leaps.some((at) => v.time - at >= 0 && v.time - at < LEAP_SECONDS);
+      if (!drifting.current && !live.current && !asked) {
+        loop.current = 0;
+        return;
+      }
+      if (drifting.current) v.yaw += dt * SPIN_SPEED;
+      v.time += dt;
       draw();
-      id = requestAnimationFrame(tick);
+      loop.current = requestAnimationFrame(tick);
     };
-    id = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(id);
-  }, [spinning, draw]);
+    loop.current = requestAnimationFrame(tick);
+  }, [draw]);
+
+  useEffect(() => () => cancelAnimationFrame(loop.current), []);
+
+  // Drift: turns the island. Sea life: rolls the waves, bubbles the lava, lifts the smoke, swims the dolphins.
+  useEffect(() => {
+    drifting.current = spinning;
+    live.current = !paused && !reducedMotion();
+    animate();
+  }, [spinning, paused, animate]);
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const onChange = () => mq.matches && setSpinning(false);
+    const onChange = () => {
+      if (!mq.matches) return;
+      live.current = false;
+      setSpinning(false);
+    };
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
@@ -226,15 +269,48 @@ export function Scene() {
     winkTimer.current = window.setTimeout(() => setWink(false), WINK_MS);
   };
 
-  const hitsSun = (clientX: number, clientY: number) => {
+  /** What sits under a pointer: a dolphin (nearest first, one cell of slack for small fingers), the sun, or nothing. */
+  const hitAt = (clientX: number, clientY: number): { dolphin: number } | "sun" | null => {
     const el = canvas.current;
     const f = frame.current;
     const g = grid.current;
-    if (!el || !f?.sun || !g) return false;
+    if (!el || !f || !g) return null;
     const rect = el.getBoundingClientRect();
     const col = (clientX - rect.left - g.padX) / g.cellW;
     const row = (clientY - rect.top - g.padY) / g.cellH;
-    return col >= f.sun.col && col < f.sun.col + f.sun.width && row >= f.sun.row && row < f.sun.row + f.sun.height;
+    for (const d of [...f.dolphins].reverse()) {
+      if (col >= d.col - 1 && col < d.col + d.width + 1 && row >= d.row - 1 && row < d.row + d.height + 1) return { dolphin: d.index };
+    }
+    const s = f.sun;
+    if (s && col >= s.col && col < s.col + s.width && row >= s.row && row < s.row + s.height) return "sun";
+    return null;
+  };
+
+  /** Sends dolphin i up out of the water, unless it is already in the air. */
+  const leap = (i: number) => {
+    const v = view.current;
+    if (leapPhase(i, v.time, v.leaps[i]) >= 0) return false;
+    v.leaps[i] = v.time;
+    animate();
+    request();
+    return true;
+  };
+
+  /** The D key: the nearest dolphin in view that is swimming leaps; if none is in view, any swimming one. */
+  const leapAny = () => {
+    const v = view.current;
+    const seen = (frame.current?.dolphins ?? []).map((d) => d.index).reverse();
+    const pick = [...seen, ...DOLPHINS.map((_, i) => i)].find((i) => leapPhase(i, v.time, v.leaps[i]) < 0);
+    if (pick === undefined) return;
+    leap(pick);
+    setAnnounce("A dolphin leaps out of the water.");
+  };
+
+  const togglePause = () => {
+    const next = !paused;
+    setPaused(next);
+    if (next) setSpinning(false);
+    setAnnounce(next ? "Paused: the island, sea and dolphins hold still." : "The sea and dolphins move again.");
   };
 
   const turn = (dYaw: number, dPitch: number) => {
@@ -249,12 +325,12 @@ export function Scene() {
   const reset = () => {
     view.current.yaw = START.yaw;
     view.current.pitch = START.pitch;
-    setSpinning(!reducedMotion());
+    setSpinning(!reducedMotion() && !paused);
     setAnnounce("Back to the opening view.");
     request();
   };
 
-  const label = `A colourful island drawn in ASCII characters, with a smoking volcano, green hills and a sandy beach, seen facing ${place.facing}; ${place.sun}${wink ? " and winking" : ""}.`;
+  const label = `A colourful island drawn in ASCII characters, with a smoking volcano, green hills and a sandy beach, and a pod of ${DOLPHINS.length} dolphins swimming round it and leaping out of the water. Seen facing ${place.facing}; ${place.sun}${wink ? " and winking" : ""}.`;
 
   return (
     <div ref={wrap} className="scene">
@@ -267,7 +343,8 @@ export function Scene() {
         aria-describedby={hintId}
         data-winking={wink}
         data-spinning={spinning}
-        style={{ cursor: overSun ? "pointer" : undefined }}
+        data-paused={paused}
+        style={{ cursor: overTarget ? "pointer" : undefined }}
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -276,7 +353,7 @@ export function Scene() {
         onPointerMove={(e) => {
           const d = drag.current;
           if (!d || d.id !== e.pointerId) {
-            if (e.pointerType === "mouse") setOverSun(hitsSun(e.clientX, e.clientY));
+            if (e.pointerType === "mouse") setOverTarget(hitAt(e.clientX, e.clientY) !== null);
             return;
           }
           const dx = e.clientX - d.x;
@@ -301,12 +378,18 @@ export function Scene() {
             lastTap.current = 0;
             return;
           }
-          if (hitsSun(e.clientX, e.clientY)) {
+          const hit = hitAt(e.clientX, e.clientY);
+          if (hit === "sun") {
             lastTap.current = 0;
             winkOnce();
             return;
           }
-          // Two quick taps anywhere off the sun bring back the opening view.
+          if (hit) {
+            lastTap.current = 0;
+            leap(hit.dolphin);
+            return;
+          }
+          // Two quick taps on the sea or island bring back the opening view.
           const now = e.timeStamp;
           if (now - lastTap.current < DOUBLE_TAP_MS) {
             lastTap.current = 0;
@@ -317,7 +400,7 @@ export function Scene() {
           drag.current = null;
           delete e.currentTarget.dataset.grabbing;
         }}
-        onPointerLeave={() => setOverSun(false)}
+        onPointerLeave={() => setOverTarget(false)}
         onKeyDown={(e) => {
           const moves: Record<string, [number, number]> = {
             ArrowLeft: [KEY_YAW, 0],
@@ -332,6 +415,12 @@ export function Scene() {
           } else if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             winkOnce();
+          } else if (e.key === "d" || e.key === "D") {
+            e.preventDefault();
+            leapAny();
+          } else if (e.key === "p" || e.key === "P") {
+            e.preventDefault();
+            togglePause();
           } else if (e.key === "Escape" || e.key === "Home") {
             e.preventDefault();
             reset();
@@ -340,8 +429,9 @@ export function Scene() {
       />
       {/* The wish removed the visible hint; its words stay here for screen readers and keyboard users. */}
       <p id={hintId} className="sr-only">
-        Drag or use the arrow keys to turn the island; that also stops it drifting. Tap the sun, or press Enter, to
-        make it wink. Double-tap, or press Escape, to return to the opening view.
+        Drag or use the arrow keys to turn the island; that also stops it drifting. Tap a dolphin, or press D, to make
+        it leap. Tap the sun, or press Enter, to make it wink. Press P to pause or restart all the motion. Double-tap, or
+        press Escape, to return to the opening view.
       </p>
       <p className="sr-only" role="status" aria-live="polite">
         {announce}
