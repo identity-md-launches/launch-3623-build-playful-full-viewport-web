@@ -1,8 +1,8 @@
-# DESIGN: changeme, ASCII island with leaping dolphins
+# DESIGN: changeme, ASCII island with islanders and leaping dolphins
 
-Taken from the final source: `src/styles.css`, `src/Scene.tsx`, `src/island.ts`, `src/face.ts`,
-`src/App.tsx`, `index.html`. Rendered states were checked in Chromium screenshots at 320, 390, 900
-and 1440 wide, and 1200×630 for the share image (see VALIDATION.md).
+Taken from the final source: `src/styles.css`, `src/Scene.tsx`, `src/island.ts`, `src/critters.ts`,
+`src/face.ts`, `src/App.tsx`, `index.html`. Rendered states were checked in Chromium screenshots at
+320, 390 and 1440 wide, and 1200×630 for the share image (see VALIDATION.md).
 
 ## Overview
 
@@ -21,12 +21,22 @@ beak), cut out from whatever is behind it by a one-cell clear margin, so it read
 crosses the island. The opening frame (and the reduced-motion view, and the share image) catches
 one dolphin at the top of its leap in the sea in front of the island.
 
-The page shows nothing else. The current wish removed the visible `changeme` title, the
-"Drag to orbit. Tap the sun." line and the Spin / Reset view buttons, so the canvas fills the whole
-viewport. The look follows the fivewords reference: one flat colour field, bold monospace type and
+Three little islanders, Pip (pink), Bo (violet) and Tiko (orange), live on the island. Each is a
+3×3 block of its own colour with a black stick figure on it (one row with arms out and a white wake
+while swimming), like a sticker, so it reads at the smallest type. They walk, hop and swim about on
+their own; a "click me" (or "tap me" on touch screens) tag points at Pip until the visitor first
+takes hold of one. Clicking an islander takes hold of it: a white name tag with a `v` pointer marks
+it, the island stops drifting, and the arrow keys walk it round the island and swim it through the
+sea under real physics (`src/critters.ts`: gravity, slopes, friction, buoyancy, water drag, a
+bouncy rim, bumping and lava that bounces you out).
+
+The earlier wish removed the visible `changeme` title, hint line and buttons, so before anything is
+held the canvas is the whole page. The only DOM chrome is the move pad, shown only while an
+islander is held. The look follows the fivewords reference: one flat colour field, bold monospace type and
 black ink, with light blue `#BFE3FF` where the reference has yellow.
 
-System-wide rules: flat surfaces, one family, solid colour tiles only on the island and the dolphins. The scene's arrangement
+System-wide rules: flat surfaces, one family, solid colour tiles only on the island, the dolphins,
+the islanders and their tags. The scene's arrangement
 (sun top right, island low and centred) is specific to this page.
 
 ## Colors
@@ -63,6 +73,28 @@ Canvas, dolphins (`TILE.dolphin`, `INK.dolphin`):
 | `--color-dolphin` | `--dolphin-300` `#8fb0d6` | body tile behind every dolphin character except the wake |
 | `--color-dolphin-ink` | `--navy-900` `#0b2340` | dolphin characters |
 
+Canvas, islanders (`TILE.figure1` to `figure3`, `TILE.tag`, `INK.figure`; the token per islander is
+`ISLANDERS[i].tile` in `src/critters.ts`):
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `--color-critter-1` | `--pink-300` `#ff9ecf` | Pip's block |
+| `--color-critter-2` | `--violet-300` `#c4adff` | Bo's block |
+| `--color-critter-3` | `--orange-300` `#ffb057` | Tiko's block |
+| `--color-figure-ink` | black | every islander glyph, tag text and the tag pointer `v` |
+| `--color-tag` | `--white` | name tag and "click me" tag behind black text |
+| `--color-splash` | white | a swimmer's wake (`~` either side) and splashes |
+
+Move pad (DOM):
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `--color-pad` | white | pad surface |
+| `--color-key` | `--blue-200` `#bfe3ff` | key fill at rest |
+| `--color-key-hover` | white | key fill on hover (hover-capable pointers only) and while pressed |
+| `--color-line` | black | 2px pad and key borders |
+| `--color-text` | black | pad note and key labels |
+
 Canvas, island bands. Each band has a lit tile, a shaded tile (sunlight under `SHADE_BELOW`, 0.38)
 and one ink for its characters:
 
@@ -80,8 +112,11 @@ measured by the probe only for DOM text; canvas pairs were not measured (VALIDAT
 
 - One family, `--font`: `ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono",
   "DejaVu Sans Mono", monospace`. System fonts only; nothing is downloaded.
-- The page has no visible DOM text. `--fs-body` (1rem, line-height 1.5) styles the screen-reader
-  heading and descriptions.
+- Before an islander is held the page has no visible DOM text. `--fs-body` (1rem, line-height 1.5)
+  styles the screen-reader heading and descriptions.
+- Move pad: `--fs-small` (0.875rem, line-height 1.4) for the note ("**Pip** is walking. Arrow keys
+  move, Space jumps.", the name in `<strong>` at the body weight's bold) and the Jump / Let go
+  labels, weight 700; `--fs-arrow` (1.25rem) for the arrow glyphs `↑ ← ↓ →`. Three sizes in all.
 - The canvas draws every character at weight 700. Its size is set per box in `src/Scene.tsx`
   (`measure`): `round(clamp(10, min(w / 36, h / 30), 17))` px, with cells `size × 1.18` tall and
   one `M` advance wide, so the grid always holds whole cells.
@@ -103,19 +138,31 @@ measured by the probe only for DOM text; canvas pairs were not measured (VALIDAT
   front of the island, close to the opening view, so on a 320 or 390 screen (where the zoomed
   island fills the width) they are on the first screen; the third laps the other way round the back.
   Their art is in cells, so they scale with the type.
+- Islanders start where the opening view sees them (`placeOn` in `src/critters.ts`): Pip on the
+  front beach, Bo in the sea to its left, Tiko on the hill to its right, so at 320 and 390 all three
+  are on the first screen (tested). They are billboards in cells, so they scale with the type; a
+  name tag is clamped inside the screen's columns.
+- Move pad (`.pad`): absolutely placed in the scene's bottom inline-end corner, inset
+  `max(1rem, safe-area inset)`, at most the box width minus 2rem. A grid: the note on top (it takes
+  the keys' width, `inline-size: 0; min-inline-size: 100%`, so it wraps instead of widening the
+  pad), then a 3×2 key grid (`minmax(2.75rem, max-content)` columns, 2.75rem rows, 0.5rem gaps):
+  Jump, ↑, Let go / ←, ↓, →. About 186px tall at 390 wide.
 - No breakpoints are needed: everything scales from the box size.
 
 ## Elevation & Depth
 
-Flat. No shadows, borders or overlays on the page. Depth lives inside the art: cast shadows and
+Flat. No shadows anywhere. The one overlay is the move pad, marked by a 2px black border (no
+shadow) over the scene. Depth lives inside the art: cast shadows and
 side lighting pick the character from the ramp `:;=+*#%@` and choose the shaded tile, the sea slab
 has a drawn side, and palms and dolphins are hidden behind hills by a depth test. Dolphins are
 drawn far to near, so a nearer one overlaps a farther one.
 
 ## Shapes
 
-No radii or borders. The only shape language is the character cell: tiles are whole cells,
-snapped to whole pixels so neighbouring tiles leave no seams.
+In the canvas the only shape is the character cell: tiles are whole cells, snapped to whole pixels
+so neighbouring tiles leave no seams. The move pad's keys have `--radius-key` (0.625rem) and the pad
+`--radius-pad` (key radius + its 0.5rem padding), so the corners are concentric. Spacing tokens:
+`--space-1` 0.5rem, `--space-2` 0.75rem, `--space-3` 1rem; `--key` 2.75rem (44px targets); `--line` 2px.
 
 ## Components
 
@@ -141,6 +188,28 @@ snapped to whole pixels so neighbouring tiles leave no seams.
   - Focus: 2px black outline, inset 6px (`.scene-canvas:focus-visible`).
   - Its directions live in a screen-reader description (`aria-describedby`), since the wish removed
     the visible hint.
+  - Islanders: click or tap one (its box plus slack up to a 44px target) to take hold of it; again
+    to let go. C takes hold of the next one from the keyboard. While one is held: arrows move it
+    relative to the screen (up walks away from you, right walks right), Space jumps, Escape lets go;
+    the arrows no longer turn the island, and the island stops drifting so "up" stays put. Changes
+    (walking, swimming, a lava bounce) are announced in the status region. `data-critters` and
+    `data-selected` expose positions, modes and boxes for tests.
+- **Physics** (`src/critters.ts`, no DOM): fixed 1/120 s steps. Gravity `G` 3.2; a jump is
+  `JUMP_SPEED` 1.0 up (rises about 0.16). On land feet follow the heightmap, the slope pulls
+  downhill (`SLOPE_PULL` 0.4 G), friction stops a walker who lets go and static friction holds them
+  on slopes gentler than `STICK_SLOPE` 0.6; top walking speed is about 0.37 units per second. Ground
+  below `WADE` (−0.035) is deep water: buoyancy springs the head to `SURFACE` (−0.012), water drag
+  slows them, and a fast fall in makes a splash. Lava kicks them up and out (`LAVA_KICK` 1.35). The
+  sea's rim bounces them back with half their speed; islanders bump with a bouncy, equal-mass push.
+  Unheld islanders wander to a new seeded-random spot every few seconds (some in the sea) and
+  sometimes hop; with reduced motion or P they stand still, but the held one still obeys.
+- **Move pad** (`.pad`, `src/Scene.tsx`): a `role="group"` named "Move Pip" (etc.) with the note
+  and six native buttons. Arrows act while held (pointer capture, released on up, cancel or lost
+  capture) and are named Move away / Move closer / Move left / Move right; from a keyboard, Enter on
+  an arrow nudges for 280ms. Pointer presses do not take focus, so the arrow keys keep working;
+  Let go hands focus back to the canvas. Hover fills white (`@media (hover: hover)`), pressing fills
+  white and, unless reduced motion is set, scales to 0.96 over 150ms ease-out
+  (`transition-property: scale, background-color`).
 - **Renderer** (`src/island.ts`): pure functions, no DOM. `renderFrame` returns per-cell `chars`,
   `ink` (character colour) and `tile` (background block); `INK` and `TILE` list the roles.
 - **Dolphin** (`src/island.ts`): four right-facing poses written as raw strings (swim, rise,
@@ -156,11 +225,14 @@ snapped to whole pixels so neighbouring tiles leave no seams.
 
 - Do add colours as a primitive plus a semantic role in `:root`, then read the role in
   `readPalette`. Don't hard-code colours in the canvas code.
-- Do keep the island and the dolphins the only tiled things; the sea, sky and sun stay line art so
-  they stand out.
+- Do keep the island, dolphins and islanders (and their tags) the only tiled things; the sea, sky
+  and sun stay line art so they stand out.
+- Do give a new islander a primitive, a `--color-critter-N` role, an `ISLANDERS` entry and a
+  `TILE.figureN`.
 - Do keep a new zone's ink darker than its tile, and give it both a lit and a shaded tile.
-- Don't add visible text or buttons to this page: the current wish removed them. Put directions in
-  the screen-reader description instead.
+- Don't add visible text or buttons to the page at rest: an earlier wish removed them. The move pad
+  is the exception, and only while an islander is held; other directions go in the screen-reader
+  description or next to the control they explain.
 - Don't add wallet, signing, key or password UI: that belongs to the changeme bar.
 - Recipe for another scene element: add an `INK` (and, if it needs a block, a `TILE`) in
   `src/island.ts`, write it into `ink`/`tile` in `renderFrame`, add its token in `src/styles.css`

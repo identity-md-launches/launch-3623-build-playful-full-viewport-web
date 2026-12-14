@@ -13,8 +13,10 @@ import {
   leapPhase,
   renderFrame,
   sunPlace,
+  type Figure,
   type Frame,
 } from "./island";
+import { ISLANDERS, createWorld, modeWords, poseOf, screenToGround, settled, stepWorld, type Input } from "./critters";
 
 const SPIN_SPEED = 0.22; // radians per second
 const DRAG_YAW = 0.009; // radians per CSS pixel
@@ -23,6 +25,9 @@ const KEY_YAW = Math.PI / 16;
 const KEY_PITCH = 0.08;
 const WINK_MS = 1400;
 const DOUBLE_TAP_MS = 450;
+const NUDGE_MS = 280; // a keyboard press on a pad arrow walks this long
+const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
+const FIGURE_TILES = [TILE.figure1, TILE.figure2, TILE.figure3];
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -46,6 +51,7 @@ function readPalette(el: Element): Palette {
   inks[INK.trunk] = get("--color-trunk");
   inks[INK.dolphin] = get("--color-dolphin-ink");
   inks[INK.splash] = get("--color-splash");
+  inks[INK.figure] = get("--color-figure-ink");
   const tiles: string[] = new Array(TILE_COUNT).fill("");
   tiles[TILE.sandLit] = get("--color-sand");
   tiles[TILE.sandShade] = get("--color-sand-shade");
@@ -55,6 +61,8 @@ function readPalette(el: Element): Palette {
   tiles[TILE.rockShade] = get("--color-rock-shade");
   tiles[TILE.lava] = get("--color-lava");
   tiles[TILE.dolphin] = get("--color-dolphin");
+  tiles[TILE.tag] = get("--color-tag");
+  ISLANDERS.forEach((who, i) => (tiles[FIGURE_TILES[i]] = get(who.tile)));
   return { inks, tiles };
 }
 
@@ -73,6 +81,7 @@ const INK_ORDER = [
   INK.frond,
   INK.dolphin,
   INK.sun,
+  INK.figure,
 ];
 
 type Grid = { cols: number; rows: number; cellW: number; cellH: number; font: string; padX: number; padY: number };
@@ -80,7 +89,18 @@ type Grid = { cols: number; rows: number; cellW: number; cellH: number; font: st
 export function Scene() {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const terrain = useRef(buildTerrain());
+  const [terrainData] = useState(buildTerrain);
+  const terrain = useRef(terrainData);
+  const [worldData] = useState(() => createWorld(terrainData, START.yaw));
+  const world = useRef(worldData);
+  // The islander the visitor holds (null: none), the keys held for it, and what the physics reads.
+  const [selected, setSelected] = useState<number | null>(null);
+  const [everHeld, setEverHeld] = useState(false);
+  const [mode, setMode] = useState("");
+  const keys = useRef(new Set<string>());
+  const input = useRef<Input>({ selected: null, move: [0, 0], jump: false, wander: !reducedMotion() });
+  const shownMode = useRef("");
+  const tagRef = useRef<{ selected: number | null; hint: string | null }>({ selected: null, hint: null });
   const view = useRef({ yaw: START.yaw, pitch: START.pitch, time: 0, wink: false, leaps: DOLPHINS.map(() => -Infinity) });
   const grid = useRef<Grid | null>(null);
   const palette = useRef<Palette | null>(null);
@@ -110,7 +130,19 @@ export function Scene() {
     if (!el || !g) return;
     const ctx = el.getContext("2d");
     if (!ctx) return;
-    const f = renderFrame(terrain.current, view.current, g.cols, g.rows, g.cellW, g.cellH);
+    const tags = tagRef.current;
+    const figures: Figure[] = world.current.critters.map((c, i) => ({
+      x: c.x,
+      y: c.y,
+      z: c.z,
+      art: poseOf(c),
+      tile: FIGURE_TILES[i],
+      swimming: c.mode === "swim",
+      splash: c.splash > 0 ? [c.splashX, c.splashZ] : null,
+      tag: tags.selected === i ? ISLANDERS[i].name : tags.selected === null && i === 0 ? tags.hint : null,
+      point: true,
+    }));
+    const f = renderFrame(terrain.current, { ...view.current, figures }, g.cols, g.rows, g.cellW, g.cellH);
     frame.current = f;
     const dpr = el.width / el.clientWidth || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -172,6 +204,24 @@ export function Scene() {
         leaping: d.leaping,
       })),
     );
+    el.dataset.critters = JSON.stringify(
+      world.current.critters.map((c, i) => {
+        const b = f.figures.find((d) => d.index === i);
+        return {
+          i,
+          name: ISLANDERS[i].name,
+          mode: c.mode,
+          wx: +c.x.toFixed(4),
+          wy: +c.y.toFixed(4),
+          wz: +c.z.toFixed(4),
+          vx: +c.vx.toFixed(4),
+          vy: +c.vy.toFixed(4),
+          vz: +c.vz.toFixed(4),
+          box: b ? [b.col * g.cellW + g.padX, b.row * g.cellH + g.padY, b.width * g.cellW, b.height * g.cellH].map(Math.round) : null,
+        };
+      }),
+    );
+    el.dataset.selected = tags.selected === null ? "" : String(tags.selected);
   }, []);
 
   const request = useCallback(() => {
@@ -220,12 +270,40 @@ export function Scene() {
       last = Math.max(last, now);
       const v = view.current;
       const asked = v.leaps.some((at) => v.time - at >= 0 && v.time - at < LEAP_SECONDS);
-      if (!drifting.current && !live.current && !asked) {
+      const inp = input.current;
+      const steering = keys.current.size > 0 || inp.jump;
+      const busy = steering || !settled(world.current) || (inp.wander && live.current);
+      if (!drifting.current && !live.current && !asked && !busy) {
         loop.current = 0;
         return;
       }
       if (drifting.current) v.yaw += dt * SPIN_SPEED;
-      v.time += dt;
+      if (live.current || asked) v.time += dt;
+      // Arrow keys steer relative to the screen: up walks away from you, right walks right.
+      let right = 0;
+      let forward = 0;
+      for (const k of keys.current) {
+        const a = ARROWS[k];
+        if (a) {
+          right += a[0];
+          forward += a[1];
+        }
+      }
+      inp.move = screenToGround(v.yaw, right, forward);
+      inp.wander = live.current;
+      const events = stepWorld(world.current, dt, inp, live.current);
+      const sel = inp.selected;
+      if (sel !== null) {
+        const who = ISLANDERS[sel].name;
+        if (events.some((e) => e.critter === sel && e.kind === "lava")) setAnnounce(`Ouch! ${who} bounced off the hot lava.`);
+        const c = world.current.critters[sel];
+        const now = c.mode === "air" && c.hot === 0 ? shownMode.current : modeWords(c);
+        if (now !== shownMode.current) {
+          shownMode.current = now;
+          setMode(now);
+          if (now !== "bouncing off the lava") setAnnounce(`${who} is ${now}.`);
+        }
+      }
       draw();
       loop.current = requestAnimationFrame(tick);
     };
@@ -233,6 +311,15 @@ export function Scene() {
   }, [draw]);
 
   useEffect(() => () => cancelAnimationFrame(loop.current), []);
+
+  // Selection and the "click me" hint: read by draw(), so keep them in a ref and redraw on change.
+  useEffect(() => {
+    const coarse = window.matchMedia("(pointer: coarse)").matches;
+    tagRef.current = { selected, hint: everHeld ? null : coarse ? "tap me" : "click me" };
+    input.current.selected = selected;
+    if (selected === null) keys.current.clear();
+    request();
+  }, [selected, everHeld, request]);
 
   // Drift: turns the island. Sea life: rolls the waves, bubbles the lava, lifts the smoke, swims the dolphins.
   useEffect(() => {
@@ -269,8 +356,8 @@ export function Scene() {
     winkTimer.current = window.setTimeout(() => setWink(false), WINK_MS);
   };
 
-  /** What sits under a pointer: a dolphin (nearest first, one cell of slack for small fingers), the sun, or nothing. */
-  const hitAt = (clientX: number, clientY: number): { dolphin: number } | "sun" | null => {
+  /** What sits under a pointer: an islander, a dolphin (nearest first, with slack for small fingers), the sun, or nothing. */
+  const hitAt = (clientX: number, clientY: number): { figure: number } | { dolphin: number } | "sun" | null => {
     const el = canvas.current;
     const f = frame.current;
     const g = grid.current;
@@ -278,6 +365,13 @@ export function Scene() {
     const rect = el.getBoundingClientRect();
     const col = (clientX - rect.left - g.padX) / g.cellW;
     const row = (clientY - rect.top - g.padY) / g.cellH;
+    // Islanders are small, so they get a generous target: 44px across at the smallest type.
+    const slackX = Math.max(1, (44 / g.cellW - 3) / 2);
+    const slackY = Math.max(1, (44 / g.cellH - 3) / 2);
+    for (const d of [...f.figures].reverse()) {
+      if (col >= d.col - slackX && col < d.col + d.width + slackX && row >= d.row - slackY - 1 && row < d.row + d.height + slackY)
+        return { figure: d.index };
+    }
     for (const d of [...f.dolphins].reverse()) {
       if (col >= d.col - 1 && col < d.col + d.width + 1 && row >= d.row - 1 && row < d.row + d.height + 1) return { dolphin: d.index };
     }
@@ -306,6 +400,46 @@ export function Scene() {
     setAnnounce("A dolphin leaps out of the water.");
   };
 
+  /** Takes hold of islander i (or lets go with null). Holding one stops the drift, so "up" stays put. */
+  const select = (i: number | null) => {
+    keys.current.clear();
+    input.current.jump = false;
+    setSelected(i);
+    // The pad is about to go: if focus was on one of its buttons, hand it back to the scene so the
+    // keyboard keeps working (otherwise it would fall to the page body).
+    if (i === null && wrap.current?.contains(document.activeElement) && document.activeElement !== canvas.current)
+      canvas.current?.focus({ preventScroll: true });
+    if (i === null) {
+      setAnnounce("You let go. Arrow keys turn the island again.");
+      return;
+    }
+    hold();
+    setEverHeld(true);
+    const c = world.current.critters[i];
+    shownMode.current = modeWords(c);
+    setMode(shownMode.current);
+    setAnnounce(`You have ${ISLANDERS[i].name}, ${shownMode.current}. Arrow keys move, Space jumps, Escape lets go.`);
+    canvas.current?.focus({ preventScroll: true });
+    animate();
+  };
+
+  const jump = () => {
+    if (input.current.selected === null) return;
+    input.current.jump = true;
+    animate();
+  };
+
+  /** A pad arrow held down (pointer) or pressed once (keyboard: a short nudge). */
+  const press = (key: string) => {
+    keys.current.add(key);
+    animate();
+  };
+  const release = (key: string) => keys.current.delete(key);
+  const nudge = (key: string) => {
+    press(key);
+    window.setTimeout(() => release(key), NUDGE_MS);
+  };
+
   const togglePause = () => {
     const next = !paused;
     setPaused(next);
@@ -330,10 +464,52 @@ export function Scene() {
     request();
   };
 
-  const label = `A colourful island drawn in ASCII characters, with a smoking volcano, green hills and a sandy beach, and a pod of ${DOLPHINS.length} dolphins swimming round it and leaping out of the water. Seen facing ${place.facing}; ${place.sun}${wink ? " and winking" : ""}.`;
+  const label = `A colourful island drawn in ASCII characters, with a smoking volcano, green hills and a sandy beach, three little islanders called ${ISLANDERS.map((w) => w.name).join(", ")} who walk and swim, and a pod of ${DOLPHINS.length} dolphins swimming round it and leaping out of the water. Seen facing ${place.facing}; ${place.sun}${wink ? " and winking" : ""}.`;
 
   return (
-    <div ref={wrap} className="scene">
+    <div
+      ref={wrap}
+      className="scene"
+      onKeyDown={(e) => {
+        const onButton = e.target instanceof HTMLButtonElement;
+        const held = selected;
+        if (held !== null && ARROWS[e.key]) {
+          e.preventDefault();
+          press(e.key);
+        } else if (held !== null && e.key === " " && !onButton) {
+          e.preventDefault();
+          jump();
+        } else if (held !== null && (e.key === "Escape" || e.key === "Home")) {
+          e.preventDefault();
+          select(null);
+        } else if (e.key === "c" || e.key === "C") {
+          e.preventDefault();
+          select(held === null ? 0 : held + 1 < ISLANDERS.length ? held + 1 : null);
+        } else if (onButton) {
+          return;
+        } else if (ARROWS[e.key]) {
+          e.preventDefault();
+          const [r, f] = ARROWS[e.key];
+          turn(-r * KEY_YAW, f * KEY_PITCH);
+        } else if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          winkOnce();
+        } else if (e.key === "d" || e.key === "D") {
+          e.preventDefault();
+          leapAny();
+        } else if (e.key === "p" || e.key === "P") {
+          e.preventDefault();
+          togglePause();
+        } else if (e.key === "Escape" || e.key === "Home") {
+          e.preventDefault();
+          reset();
+        }
+      }}
+      onKeyUp={(e) => release(e.key)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) keys.current.clear();
+      }}
+    >
       <canvas
         ref={canvas}
         className="scene-canvas"
@@ -379,12 +555,17 @@ export function Scene() {
             return;
           }
           const hit = hitAt(e.clientX, e.clientY);
+          if (hit && typeof hit === "object" && "figure" in hit) {
+            lastTap.current = 0;
+            select(hit.figure === selected ? null : hit.figure);
+            return;
+          }
           if (hit === "sun") {
             lastTap.current = 0;
             winkOnce();
             return;
           }
-          if (hit) {
+          if (hit && "dolphin" in hit) {
             lastTap.current = 0;
             leap(hit.dolphin);
             return;
@@ -401,35 +582,58 @@ export function Scene() {
           delete e.currentTarget.dataset.grabbing;
         }}
         onPointerLeave={() => setOverTarget(false)}
-        onKeyDown={(e) => {
-          const moves: Record<string, [number, number]> = {
-            ArrowLeft: [KEY_YAW, 0],
-            ArrowRight: [-KEY_YAW, 0],
-            ArrowUp: [0, KEY_PITCH],
-            ArrowDown: [0, -KEY_PITCH],
-          };
-          const m = moves[e.key];
-          if (m) {
-            e.preventDefault();
-            turn(m[0], m[1]);
-          } else if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            winkOnce();
-          } else if (e.key === "d" || e.key === "D") {
-            e.preventDefault();
-            leapAny();
-          } else if (e.key === "p" || e.key === "P") {
-            e.preventDefault();
-            togglePause();
-          } else if (e.key === "Escape" || e.key === "Home") {
-            e.preventDefault();
-            reset();
-          }
-        }}
       />
+      {selected !== null && (
+        <div className="pad" role="group" aria-label={`Move ${ISLANDERS[selected].name}`}>
+          <p className="pad-note">
+            <strong>{ISLANDERS[selected].name}</strong> is {mode}. Arrow keys move, Space jumps.
+          </p>
+          <div className="pad-keys">
+            {(
+              [
+                ["Jump", "jump", "Jump"],
+                ["ArrowUp", "up", "\u2191"],
+                ["Let go", "go", "Let go"],
+                ["ArrowLeft", "left", "\u2190"],
+                ["ArrowDown", "down", "\u2193"],
+                ["ArrowRight", "right", "\u2192"],
+              ] as const
+            ).map(([key, area, text]) => {
+              const arrow = key.startsWith("Arrow");
+              const names: Record<string, string> = { up: "Move away", down: "Move closer", left: "Move left", right: "Move right" };
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className={`pad-key pad-${area}`}
+                  aria-label={arrow ? names[area] : undefined}
+                  onPointerDown={(e) => {
+                    e.preventDefault(); // keep focus on the scene so the arrow keys still work
+                    if (!arrow) return;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    press(key);
+                  }}
+                  onPointerUp={() => arrow && release(key)}
+                  onPointerCancel={() => arrow && release(key)}
+                  onLostPointerCapture={() => arrow && release(key)}
+                  onClick={(e) => {
+                    if (key === "Jump") jump();
+                    else if (key === "Let go") select(null);
+                    else if (e.detail === 0) nudge(key);
+                  }}
+                >
+                  {text}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
       {/* The wish removed the visible hint; its words stay here for screen readers and keyboard users. */}
       <p id={hintId} className="sr-only">
-        Drag or use the arrow keys to turn the island; that also stops it drifting. Tap a dolphin, or press D, to make
+        Click or tap one of the three islanders, or press C, to take hold of it: then the arrow keys walk it round the
+        island and swim it through the sea, Space jumps, and Escape lets go. Drag or use the arrow keys to turn the
+        island; that also stops it drifting. Tap a dolphin, or press D, to make
         it leap. Tap the sun, or press Enter, to make it wink. Press P to pause or restart all the motion. Double-tap, or
         press Escape, to return to the opening view.
       </p>

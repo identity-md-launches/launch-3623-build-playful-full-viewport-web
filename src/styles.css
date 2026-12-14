@@ -22,6 +22,9 @@
   --gold-300: #ffd84a;
   --dolphin-300: #8fb0d6;
   --navy-900: #0b2340;
+  --pink-300: #ff9ecf;
+  --violet-300: #c4adff;
+  --orange-300: #ffb057;
 
   /* Semantic roles (the page and the canvas use only these) */
   --color-bg: var(--blue-200);
@@ -52,11 +55,33 @@
   --color-dolphin: var(--dolphin-300);
   --color-dolphin-ink: var(--navy-900);
   --color-splash: var(--white);
+  /* Islanders: each one is a block of its own colour under black glyphs; tags are white */
+  --color-critter-1: var(--pink-300);
+  --color-critter-2: var(--violet-300);
+  --color-critter-3: var(--orange-300);
+  --color-figure-ink: var(--black);
+  --color-tag: var(--white);
+  /* The move pad shown while an islander is held */
+  --color-pad: var(--white);
+  --color-key: var(--blue-200);
+  --color-key-hover: var(--white);
+  --color-line: var(--black);
 
   /* Type: one monospace family, bold. The page has no visible text of its own; the canvas sizes its
      characters from 10 to 17px in src/Scene.tsx. */
   --font: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
   --fs-body: 1rem;
+  --fs-small: 0.875rem;
+  --fs-arrow: 1.25rem;
+
+  /* Space and shape for the move pad */
+  --space-1: 0.5rem;
+  --space-2: 0.75rem;
+  --space-3: 1rem;
+  --key: 2.75rem; /* 44px targets */
+  --radius-key: 0.625rem;
+  --radius-pad: calc(var(--radius-key) + var(--space-1)); /* concentric with the keys inside it */
+  --line: 2px;
 }
 
 *,
@@ -134,4 +159,84 @@ body {
 
 .scene-canvas:focus-visible {
   outline-offset: -6px;
+}
+
+/* The move pad: appears only while an islander is held, floating over the scene's bottom edge. Arrow
+   keys do the same from a keyboard; the pad is there for touch screens. */
+.pad {
+  position: absolute;
+  inset-inline-end: max(var(--space-3), env(safe-area-inset-right));
+  inset-block-end: max(var(--space-3), env(safe-area-inset-bottom));
+  max-inline-size: calc(100% - 2 * var(--space-3));
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  background: var(--color-pad);
+  border: var(--line) solid var(--color-line);
+  border-radius: var(--radius-pad);
+}
+
+/* The note wraps to the keys' width instead of widening the pad. */
+.pad-note {
+  inline-size: 0;
+  min-inline-size: 100%;
+  margin: 0;
+  padding: var(--space-1) var(--space-1) 0;
+  font-size: var(--fs-small);
+  line-height: 1.4;
+}
+
+.pad-keys {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(var(--key), max-content));
+  grid-auto-rows: var(--key);
+  gap: var(--space-1);
+}
+
+.pad-key {
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-size: var(--fs-small);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--color-text);
+  background: var(--color-key);
+  border: var(--line) solid var(--color-line);
+  border-radius: var(--radius-key);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pad-up,
+.pad-down,
+.pad-left,
+.pad-right {
+  font-size: var(--fs-arrow);
+}
+
+@media (hover: hover) {
+  .pad-key:hover {
+    background: var(--color-key-hover);
+  }
+}
+
+.pad-key:active {
+  background: var(--color-key-hover);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pad-key {
+    transition-property: scale, background-color;
+    transition-duration: 150ms;
+    transition-timing-function: ease-out;
+  }
+
+  .pad-key:active {
+    scale: 0.96;
+  }
 }

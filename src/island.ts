@@ -9,6 +9,24 @@ export type View = {
   wink: boolean;
   /** Scene time at which each dolphin was last asked to leap (a tap or the D key); -Infinity if never. */
   leaps: number[];
+  /** Little characters to stand in the scene this frame (see critters.ts), far or near in any order. */
+  figures?: Figure[];
+};
+
+/** A character billboard: its feet at a world point, its art, its body tile, and an optional label above it. */
+export type Figure = {
+  x: number;
+  y: number;
+  z: number;
+  art: string[];
+  tile: number;
+  /** Swimmers sit in the water: their row is the surface and a white wake trails either side. */
+  swimming: boolean;
+  /** A splash on the surface at this point, if any. */
+  splash: [number, number] | null;
+  /** A word on a white tag over the head ("Pip", "click me"), with a pointer under it when `point`. */
+  tag: string | null;
+  point: boolean;
 };
 
 /** Ink of a cell: what colour its character is drawn in. */
@@ -27,12 +45,27 @@ export const INK = {
   smoke: 11,
   dolphin: 12,
   splash: 13,
+  figure: 14,
 } as const;
-export const INK_COUNT = 14;
+export const INK_COUNT = 15;
 
 /** Tile of a cell: the solid colour block painted behind its character, so the island reads as a coloured shape. */
-export const TILE = { none: 0, sandLit: 1, sandShade: 2, grassLit: 3, grassShade: 4, rockLit: 5, rockShade: 6, lava: 7, dolphin: 8 } as const;
-export const TILE_COUNT = 9;
+export const TILE = {
+  none: 0,
+  sandLit: 1,
+  sandShade: 2,
+  grassLit: 3,
+  grassShade: 4,
+  rockLit: 5,
+  rockShade: 6,
+  lava: 7,
+  dolphin: 8,
+  tag: 9,
+  figure1: 10,
+  figure2: 11,
+  figure3: 12,
+} as const;
+export const TILE_COUNT = 13;
 
 export type Frame = {
   cols: number;
@@ -44,13 +77,15 @@ export type Frame = {
   sun: { col: number; row: number; width: number; height: number } | null;
   /** Each dolphin drawn this frame, in cell units, with whether it is in the air. */
   dolphins: { index: number; col: number; row: number; width: number; height: number; leaping: boolean }[];
+  /** Each figure drawn this frame, by its index in View.figures, in cell units (body only, not the tag). */
+  figures: { index: number; col: number; row: number; width: number; height: number }[];
 };
 
 // World: y is up, the island sits on a round slab of sea centred on the origin.
 const N = 192; // heightmap samples per side
 const EXTENT = 1.45; // heightmap covers [-EXTENT, EXTENT] on x and z
 const HMAX = 0.95; // nothing on the island is taller
-const SEA_RADIUS = 1.7;
+export const SEA_RADIUS = 1.7;
 const SEA_DEPTH = 0.16;
 const TARGET = [0, 0.1, 0] as const;
 const DISTANCE = 4.6;
@@ -83,9 +118,9 @@ const gauss = (x: number, z: number, cx: number, cz: number, w: number) =>
 
 const ISLAND_SCALE = 1.3; // the shapes below are drawn for a unit island, then scaled up
 // The volcano's crater, in world units: lava fills it, smoke rises from it.
-const CRATER = [0.16 * ISLAND_SCALE, -0.12 * ISLAND_SCALE] as const;
-const CRATER_RADIUS = 0.2;
-const LAVA_LINE = 0.6; // the crater only fills with lava above this height
+export const CRATER = [0.16 * ISLAND_SCALE, -0.12 * ISLAND_SCALE] as const;
+export const CRATER_RADIUS = 0.2;
+export const LAVA_LINE = 0.6; // the crater only fills with lava above this height
 // Height bands for the island's colours.
 const BEACH_TOP = 0.05;
 const ROCK_LINE = 0.5;
@@ -550,6 +585,65 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
     }
   }
 
+  // Figures: the islanders. Each is a solid block of its own colour with black glyphs, like a sticker,
+  // so it reads at the smallest type; hidden where the island stands in front of it.
+  const figures: Frame["figures"] = [];
+  const put = (row: number, col: number, ch: string, inkOf: number, tileOf: number, dist: number) => {
+    if (row < 0 || row >= rows || col < 0 || col >= cols) return;
+    const cell = row * cols + col;
+    if (dist >= 0 && depth[cell] < dist - 0.08) return;
+    chars[cell] = ch;
+    ink[cell] = inkOf;
+    tile[cell] = tileOf;
+    depth[cell] = dist >= 0 ? Math.min(depth[cell], dist) : 0; // a tag (dist -1) also keeps the sky off it
+  };
+  const placed = (v.figures ?? [])
+    .map((f, index) => ({ f, index, s: project(f.x, f.y, f.z) }))
+    .sort((a, b) => (b.s?.dist ?? 0) - (a.s?.dist ?? 0));
+  const tags: { text: string; point: boolean; col: number; row: number }[] = [];
+  for (const { f, index, s } of placed) {
+    if (f.splash) {
+      const w = project(f.splash[0], 0, f.splash[1]);
+      if (w) {
+        const sc = Math.round(w.col - SPLASH[0].length / 2);
+        const sr = Math.round(w.row - SPLASH.length);
+        SPLASH.forEach((line, k) => [...line].forEach((ch, m) => ch !== " " && put(sr + k, sc + m, ch, INK.splash, TILE.none, w.dist)));
+      }
+    }
+    if (!s) continue;
+    const width = Math.max(...f.art.map((r) => r.length));
+    const col0 = Math.round(s.col - width / 2);
+    // Feet stand on the row of their point; a swimmer's one row sits on the surface.
+    const row0 = Math.floor(s.row) - f.art.length + (f.swimming ? 1 : 0);
+    let drawn = false;
+    f.art.forEach((line, k) =>
+      [...line.padEnd(width)].forEach((ch, m) => {
+        const row = row0 + k;
+        const col = col0 + m;
+        if (row < 0 || row >= rows || col < 0 || col >= cols) return;
+        if (depth[row * cols + col] < s.dist - 0.08) return;
+        put(row, col, ch, INK.figure, f.tile, s.dist);
+        drawn = true;
+      }),
+    );
+    if (f.swimming && drawn) {
+      put(row0, col0 - 1, "~", INK.splash, TILE.none, s.dist);
+      put(row0, col0 + width, "~", INK.splash, TILE.none, s.dist);
+    }
+    if (drawn) {
+      figures.push({ index, col: col0, row: row0, width, height: f.art.length });
+      if (f.tag) tags.push({ text: f.tag, point: f.point, col: Math.round(s.col), row: row0 });
+    }
+  }
+  // Tags go on top of everything, so a name or a hint is never hidden by the island.
+  for (const t of tags) {
+    const text = ` ${t.text} `;
+    const c0 = Math.max(0, Math.min(cols - text.length, t.col - Math.floor(text.length / 2)));
+    const r0 = t.row - (t.point ? 2 : 1);
+    [...text].forEach((ch, m) => put(r0, c0 + m, ch, INK.figure, TILE.tag, -1));
+    if (t.point) put(r0 + 1, t.col, "v", INK.figure, TILE.none, -1);
+  }
+
   // Sky: drawn only into empty cells, so the island always stands in front of the sun and clouds.
   const stamp = (art: string[], col0: number, row0: number, color: number) => {
     art.forEach((line, k) => {
@@ -606,7 +700,7 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
     stamp(CLOUD, col, Math.round((H * cloud.top - lift) / cellH), INK.cloud);
   }
 
-  return { cols, rows, chars, ink, tile, sun, dolphins };
+  return { cols, rows, chars, ink, tile, sun, dolphins, figures };
 }
 
 /** Compass words for the way the camera faces; north is -z, east is +x. */

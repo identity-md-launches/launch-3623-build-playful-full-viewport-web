@@ -59,6 +59,10 @@ const inks = (c) => c.evaluate((el) => {
 });
 const pods = async (c) => JSON.parse((await c.getAttribute("data-dolphins")) || "[]");
 const clock = async (c) => Number(await c.getAttribute("data-time"));
+const folk = async (c) => JSON.parse((await c.getAttribute("data-critters")) || "[]");
+const one = async (c, i) => (await folk(c))[i];
+const centreOf = async (c, i) => { const b = await c.boundingBox(); const f = await one(c, i); return f.box ? { x: b.x + f.box[0] + f.box[2] / 2, y: b.y + f.box[1] + f.box[3] / 2 } : null; };
+const status = (page) => page.locator('[role="status"]').first().textContent();
 const sunCentre = async (c) => { const box = await c.boundingBox(); const s = (await c.getAttribute("data-sun")) || ""; if (!s) return null; const [x, y, w, h] = s.split(",").map(Number); return { x: box.x + x + w / 2, y: box.y + y + h / 2 }; };
 // Text a sighted visitor can see: any text node with a box wider than the 1px screen-reader clip.
 const visibleText = (page) => page.evaluate(() => {
@@ -335,6 +339,162 @@ try {
     await phone.close();
   }
 
+  // The islanders: click one to take hold of it, then the arrow keys walk it and swim it, Space jumps.
+  {
+    const ictx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    const ip = await ictx.newPage();
+    const errs = [];
+    watch(ip, errs);
+    await ip.goto(url);
+    const ic = ip.locator("canvas");
+    await ic.waitFor();
+    await ip.waitForFunction(() => document.querySelector("canvas")?.dataset.critters);
+    const all = await folk(ic);
+    check("islanders: three of them, all on screen at 1440", all.length === 3 && all.every((f) => f.box), JSON.stringify(all.map((f) => [f.name, f.mode, f.box])));
+    check("islanders: one walks on land and one swims at the start", all.some((f) => f.mode === "walk") && all.some((f) => f.mode === "swim"));
+    check("islanders: nothing held and no pad at first", (await ic.getAttribute("data-selected")) === "" && (await ip.locator(".pad").count()) === 0);
+    const w0 = await folk(ic);
+    await wait(500);
+    check("reduced motion: the islanders stand still on their own", JSON.stringify(await folk(ic)) === JSON.stringify(w0));
+    const pip = await centreOf(ic, 0);
+    const yaw0 = await yaw(ic);
+    await ip.mouse.click(pip.x, pip.y);
+    await wait(100);
+    check("clicking Pip takes hold of it: pad shown, scene focused, announced", (await ic.getAttribute("data-selected")) === "0" && (await ip.locator(".pad").isVisible()) && (await ip.evaluate(() => document.activeElement?.tagName)) === "CANVAS" && /You have Pip/.test(await status(ip)), await status(ip));
+    const a = await one(ic, 0);
+    await ip.keyboard.down("ArrowDown");
+    await wait(500);
+    await ip.keyboard.up("ArrowDown");
+    const b = await one(ic, 0);
+    check("ArrowDown walks Pip towards you, and the island does not turn", b.mode === "walk" && Math.hypot(b.wx - a.wx, b.wz - a.wz) > 0.05 && (await yaw(ic)) === yaw0, JSON.stringify({ a, b }));
+    const ayaw = Math.atan2(b.wx - a.wx, b.wz - a.wz);
+    const camera = Number(await ic.getAttribute("data-yaw"));
+    check("down means towards the camera", Math.cos(ayaw - camera) > 0.5, `${ayaw} vs ${camera}`);
+    await wait(700);
+    const rest = await one(ic, 0);
+    await wait(300);
+    const rest2 = await one(ic, 0);
+    check("friction: Pip comes to rest when the key is let go", rest.wx === rest2.wx && rest.wz === rest2.wz && rest2.vx === 0, JSON.stringify(rest2));
+    // Walk on until the sea takes over, then swim back.
+    await ip.keyboard.down("ArrowDown");
+    await ip.waitForFunction(() => JSON.parse(document.querySelector("canvas").dataset.critters)[0].mode === "swim", null, { timeout: 8000 }).catch(() => {});
+    await ip.keyboard.up("ArrowDown");
+    const sw = await one(ic, 0);
+    check("walking into deep water, Pip swims (floating at the surface)", sw.mode === "swim" && sw.wy < 0.01, JSON.stringify(sw));
+    check("the switch to swimming is announced", /Pip is swimming/.test(await status(ip)), await status(ip));
+    await wait(1500);
+    const fl = await one(ic, 0);
+    check("buoyancy holds a swimmer at the surface", fl.mode === "swim" && Math.abs(fl.wy + 0.012) < 0.006, JSON.stringify(fl));
+    if (shots) await ip.screenshot({ path: join(shots, "islander-swim-1440.png") });
+    await ip.keyboard.down("ArrowUp");
+    await ip.waitForFunction(() => { const c = JSON.parse(document.querySelector("canvas").dataset.critters)[0]; return c.mode === "walk" && c.wy > 0; }, null, { timeout: 8000 }).catch(() => {});
+    await ip.keyboard.up("ArrowUp");
+    check("ArrowUp swims Pip back and it climbs out onto the land", (await one(ic, 0)).mode === "walk", JSON.stringify(await one(ic, 0)));
+    await wait(800);
+    // Jump: a real arc, up and back down.
+    const j0 = await one(ic, 0);
+    await ip.keyboard.press(" ");
+    let peak = j0.wy;
+    let wasAir = false;
+    for (let k = 0; k < 20; k++) { await wait(50); const f = await one(ic, 0); peak = Math.max(peak, f.wy); wasAir ||= f.mode === "air"; }
+    const j1 = await one(ic, 0);
+    check("Space jumps: Pip leaves the ground, rises about 0.15 and lands again", wasAir && peak - j0.wy > 0.1 && peak - j0.wy < 0.2 && j1.mode !== "air", JSON.stringify({ j0, peak, j1 }));
+    check("Space does not make the sun wink while holding an islander", (await ic.getAttribute("data-winking")) === "false");
+    // The pad: on-screen buttons do the same as the keys.
+    const pad = ip.locator(".pad");
+    const keysOk = await ip.locator(".pad-key").evaluateAll((els) => els.every((e) => { const r = e.getBoundingClientRect(); return r.width >= 44 && r.height >= 44; }));
+    check("pad: six buttons, each at least 44px", (await ip.locator(".pad-key").count()) === 6 && keysOk);
+    check("pad: says who is held and how to steer", /Pip is walking/.test(await pad.textContent()) && /Arrow keys move, Space jumps/.test(await pad.textContent()), await pad.textContent());
+    const away = ip.getByRole("button", { name: "Move away" });
+    const p0 = await one(ic, 0);
+    const ab = await away.boundingBox();
+    await ip.mouse.move(ab.x + ab.width / 2, ab.y + ab.height / 2);
+    await ip.mouse.down();
+    await wait(900);
+    await ip.mouse.up();
+    const p1 = await one(ic, 0);
+    check("pad: holding the up arrow walks Pip away from you", Math.hypot(p1.wx - p0.wx, p1.wz - p0.wz) > 0.1 && Math.cos(Math.atan2(p1.wx - p0.wx, p1.wz - p0.wz) - camera) < -0.5, JSON.stringify({ p0, p1 }));
+    check("pad: pressing a pad button keeps focus on the scene", (await ip.evaluate(() => document.activeElement?.tagName)) === "CANVAS");
+    await ip.getByRole("button", { name: "Jump" }).click();
+    check("pad: clicking Jump keeps focus on the scene", (await ip.evaluate(() => document.activeElement?.tagName)) === "CANVAS");
+    let padAir = false;
+    for (let k = 0; k < 8; k++) { await wait(40); padAir ||= (await one(ic, 0)).mode === "air"; }
+    check("pad: Jump jumps", padAir);
+    await wait(1200);
+    await ip.keyboard.press("Escape");
+    await wait(80);
+    check("Escape lets go: pad hidden, announced", (await ic.getAttribute("data-selected")) === "" && (await ip.locator(".pad").count()) === 0 && /You let go/.test(await status(ip)));
+    const y2 = await yaw(ic);
+    await ip.keyboard.press("ArrowLeft");
+    await wait(60);
+    check("after letting go, the arrow keys turn the island again", Math.abs((await yaw(ic)) - y2 - Math.PI / 16) < 0.05);
+    await ip.keyboard.press("c");
+    await wait(60);
+    check("C takes hold of the first islander without a pointer", (await ic.getAttribute("data-selected")) === "0");
+    await ip.keyboard.press("c");
+    await wait(60);
+    check("C again moves on to the next", (await ic.getAttribute("data-selected")) === "1" && /You have Bo/.test(await status(ip)));
+    await ip.getByRole("button", { name: "Let go" }).focus();
+    await ip.keyboard.press("Enter");
+    await wait(60);
+    check("pad: Let go, pressed from the keyboard, lets go and hands focus back to the scene", (await ic.getAttribute("data-selected")) === "" && (await ip.evaluate(() => document.activeElement?.tagName)) === "CANVAS");
+    const hintI = await ip.evaluate(() => document.getElementById(document.querySelector("canvas").getAttribute("aria-describedby")).textContent);
+    check("the description explains the islanders' controls", /press C/.test(hintI) && /Space jumps/.test(hintI) && /Escape lets go/.test(hintI), hintI);
+    check("the label names the islanders", /Pip, Bo, Tiko/.test(await ic.getAttribute("aria-label")));
+    check("islanders: no console errors", errs.length === 0, errs.join(" | "));
+    await ictx.close();
+
+    // With motion on, the islanders wander by themselves.
+    const wctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const wp = await wctx.newPage();
+    await wp.goto(url);
+    const wc = wp.locator("canvas");
+    await wp.waitForFunction(() => document.querySelector("canvas")?.dataset.critters);
+    const s0 = await folk(wc);
+    await wait(2500);
+    const s1 = await folk(wc);
+    check("with motion, the islanders wander on their own", s1.some((f, i) => Math.hypot(f.wx - s0[i].wx, f.wz - s0[i].wz) > 0.05), JSON.stringify(s1.map((f) => [f.wx, f.wz, f.mode])));
+    await wctx.close();
+
+    // Phones: islanders on the first screen; tap one, and the pad steers it by touch.
+    for (const width of [320, 390]) {
+      const pc = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+      const pp = await pc.newPage();
+      const perrs = [];
+      watch(pp, perrs);
+      await pp.goto(url);
+      const c = pp.locator("canvas");
+      await pp.waitForFunction(() => document.querySelector("canvas")?.dataset.critters);
+      const fs = await folk(c);
+      check(`${width}: at least two islanders on the first screen`, fs.filter((f) => f.box && f.box[0] >= 0 && f.box[0] + f.box[2] <= width && f.box[1] + f.box[3] <= 844).length >= 2, JSON.stringify(fs.map((f) => f.box)));
+      const t = await centreOf(c, 0);
+      await pp.touchscreen.tap(t.x, t.y);
+      await wait(120);
+      const pb = await pp.locator(".pad").boundingBox();
+      check(`${width}: tapping Pip shows the pad inside the screen`, (await c.getAttribute("data-selected")) === "0" && pb && pb.x >= 0 && pb.x + pb.width <= width && pb.y + pb.height <= 844, JSON.stringify(pb));
+      if (shots) await pp.screenshot({ path: join(shots, `islander-pad-${width}.png`) });
+      const m = await pp.evaluate(() => ({ w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight }));
+      check(`${width}: the pad causes no scroll`, m.w <= width && m.h <= 844, JSON.stringify(m));
+      const cdp = await pc.newCDPSession(pp);
+      const right = await pp.getByRole("button", { name: "Move right" }).boundingBox();
+      const r0 = await one(c, 0);
+      const pt = [{ x: right.x + right.width / 2, y: right.y + right.height / 2 }];
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: pt });
+      await wait(900);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await wait(100);
+      const r1 = await one(c, 0);
+      check(`${width}: holding the pad's right arrow moves Pip`, Math.hypot(r1.wx - r0.wx, r1.wz - r0.wz) > 0.08, JSON.stringify({ r0, r1 }));
+      await wait(600);
+      const r2 = await one(c, 0);
+      // With no push left, friction (or the water's drag) slows Pip; on the steep wet sand gravity may
+      // still slide it on down into the sea, which is the physics working, not the pad.
+      check(`${width}: lifting the finger stops the push`, r2.mode === "swim" || Math.hypot(r2.vx, r2.vz) < 0.6 * Math.hypot(r1.vx, r1.vz), JSON.stringify(r2));
+      check(`${width}: islanders, no console errors`, perrs.length === 0, perrs.join(" | "));
+      await pc.close();
+    }
+  }
+
   // Sandboxed iframe: drag and wink must work with scripts only (no same-origin, no forms).
   for (const sandbox of ["allow-scripts", "allow-scripts allow-same-origin"]) {
     const fctx = await browser.newContext({ viewport: { width: 390, height: 700 }, reducedMotion: "reduce" });
@@ -354,6 +514,7 @@ try {
     await fp.mouse.up();
     const dragged = await yaw(fc);
     await fp.mouse.dblclick(fb.x + 20, fb.y + fb.height - 20);
+    await fp.waitForTimeout(100); // the yaw is published when the next frame is drawn
     const back = await yaw(fc);
     const fs = await sunCentre(fc);
     if (fs) await fp.mouse.click(fs.x, fs.y);
