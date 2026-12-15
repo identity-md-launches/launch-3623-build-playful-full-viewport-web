@@ -133,8 +133,18 @@ body {
   display: grid;
 }
 
-/* The scene: a canvas the size of its box. Its character grid is sized in src/Scene.tsx. */
+/* The scene: two rows. The stage (the canvas) takes all the height there is; while an islander is held
+   the move pad takes its own row underneath, so it never covers the playfield and the canvas re-frames
+   itself in the space above it. With nobody held the second row is empty and the stage fills the page. */
 .scene {
+  position: relative; /* containing block for the screen-reader text */
+  min-block-size: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+/* The canvas fills the stage. Its character grid is sized to the stage in src/Scene.tsx. */
+.stage {
   position: relative;
   min-block-size: 0;
 }
@@ -161,14 +171,16 @@ body {
   outline-offset: -6px;
 }
 
-/* The move pad: appears only while an islander is held, floating over the scene's bottom edge. Arrow
-   keys do the same from a keyboard; the pad is there for touch screens. */
+/* The move pad: appears only while an islander is held, in the scene's bottom row. The note sits beside
+   the keys so the row stays two keys tall. Arrow keys do the same from a keyboard; the pad is there for
+   touch screens. */
 .pad {
-  position: absolute;
-  inset-inline-end: max(var(--space-3), env(safe-area-inset-right));
-  inset-block-end: max(var(--space-3), env(safe-area-inset-bottom));
-  max-inline-size: calc(100% - 2 * var(--space-3));
+  justify-self: center;
+  inline-size: min(100% - 2 * var(--space-3), 34rem);
+  margin-block: 0 max(var(--space-3), env(safe-area-inset-bottom));
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   gap: var(--space-1);
   padding: var(--space-1);
   background: var(--color-pad);
@@ -176,14 +188,13 @@ body {
   border-radius: var(--radius-pad);
 }
 
-/* The note wraps to the keys' width instead of widening the pad. */
 .pad-note {
-  inline-size: 0;
-  min-inline-size: 100%;
+  min-inline-size: 0;
   margin: 0;
-  padding: var(--space-1) var(--space-1) 0;
+  padding-inline: var(--space-1);
   font-size: var(--fs-small);
   line-height: 1.4;
+  overflow-wrap: break-word;
 }
 
 .pad-keys {

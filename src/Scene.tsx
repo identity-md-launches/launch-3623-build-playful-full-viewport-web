@@ -30,6 +30,15 @@ const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRigh
 const FIGURE_TILES = [TILE.figure1, TILE.figure2, TILE.figure3];
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const coarsePointer = () => window.matchMedia("(pointer: coarse)").matches;
+/** Whether the element shows keyboard focus (false where :focus-visible is not supported). */
+const keyFocused = (el: Element | null) => {
+  try {
+    return !!el && el === document.activeElement && el.matches(":focus-visible");
+  } catch {
+    return false;
+  }
+};
 
 type Palette = { inks: string[]; tiles: string[] };
 
@@ -88,6 +97,7 @@ type Grid = { cols: number; rows: number; cellW: number; cellH: number; font: st
 
 export function Scene() {
   const wrap = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [terrainData] = useState(buildTerrain);
   const terrain = useRef(terrainData);
@@ -97,6 +107,9 @@ export function Scene() {
   const [selected, setSelected] = useState<number | null>(null);
   const [everHeld, setEverHeld] = useState(false);
   const [mode, setMode] = useState("");
+  // Keyboard focus on the scene with nobody held: the tag over Pip says "Press C to play".
+  const [keyFocus, setKeyFocus] = useState(false);
+  const [coarse] = useState(coarsePointer);
   const keys = useRef(new Set<string>());
   const input = useRef<Input>({ selected: null, move: [0, 0], jump: false, wander: !reducedMotion() });
   const shownMode = useRef("");
@@ -142,7 +155,7 @@ export function Scene() {
       tag: tags.selected === i ? ISLANDERS[i].name : tags.selected === null && i === 0 ? tags.hint : null,
       point: true,
     }));
-    const f = renderFrame(terrain.current, { ...view.current, figures }, g.cols, g.rows, g.cellW, g.cellH);
+    const f = renderFrame(terrain.current, { ...view.current, figures, fit: tags.selected !== null }, g.cols, g.rows, g.cellW, g.cellH);
     frame.current = f;
     const dpr = el.width / el.clientWidth || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -231,7 +244,7 @@ export function Scene() {
   // Size the character grid to the stage: larger type on larger screens, whole cells only.
   useEffect(() => {
     const el = canvas.current;
-    const box = wrap.current;
+    const box = stage.current;
     if (!el || !box) return;
     const measure = () => {
       const w = box.clientWidth;
@@ -312,14 +325,17 @@ export function Scene() {
 
   useEffect(() => () => cancelAnimationFrame(loop.current), []);
 
-  // Selection and the "click me" hint: read by draw(), so keep them in a ref and redraw on change.
+  // Selection and the hint over Pip: read by draw(), so keep them in a ref and redraw on change. Keyboard
+  // focus names the key that picks an islander; a pointer gets "click me" or "tap me" until the first hold.
   useEffect(() => {
-    const coarse = window.matchMedia("(pointer: coarse)").matches;
-    tagRef.current = { selected, hint: everHeld ? null : coarse ? "tap me" : "click me" };
+    tagRef.current = { selected, hint: keyFocus ? "Press C to play" : everHeld ? null : coarse ? "tap me" : "click me" };
     input.current.selected = selected;
     if (selected === null) keys.current.clear();
     request();
-  }, [selected, everHeld, request]);
+  }, [selected, everHeld, keyFocus, coarse, request]);
+
+  /** Re-reads whether the scene shows keyboard focus (after a key, a click or a focus change). */
+  const syncFocus = () => setKeyFocus(keyFocused(canvas.current));
 
   // Drift: turns the island. Sea life: rolls the waves, bubbles the lava, lifts the smoke, swims the dolphins.
   useEffect(() => {
@@ -365,6 +381,12 @@ export function Scene() {
     const rect = el.getBoundingClientRect();
     const col = (clientX - rect.left - g.padX) / g.cellW;
     const row = (clientY - rect.top - g.padY) / g.cellH;
+    // A tag (the name or the "tap me" invitation) and its pointer pick the islander they label, first.
+    for (const t of [...f.tags].reverse()) {
+      if (col >= t.col && col < t.col + t.width && row >= t.row && row < t.row + t.height) return { figure: t.index };
+      const p = t.point;
+      if (p && col >= p.col && col < p.col + 1 && row >= p.row && row < p.row + 1) return { figure: t.index };
+    }
     // Islanders are small, so they get a generous target: 44px across at the smallest type.
     const slackX = Math.max(1, (44 / g.cellW - 3) / 2);
     const slackY = Math.max(1, (44 / g.cellH - 3) / 2);
@@ -504,89 +526,102 @@ export function Scene() {
           e.preventDefault();
           reset();
         }
+        syncFocus();
       }}
       onKeyUp={(e) => release(e.key)}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) keys.current.clear();
       }}
     >
-      <canvas
-        ref={canvas}
-        className="scene-canvas"
-        role="img"
-        tabIndex={0}
-        aria-label={label}
-        aria-describedby={hintId}
-        data-winking={wink}
-        data-spinning={spinning}
-        data-paused={paused}
-        style={{ cursor: overTarget ? "pointer" : undefined }}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, yaw: view.current.yaw, pitch: view.current.pitch, moved: false };
-        }}
-        onPointerMove={(e) => {
-          const d = drag.current;
-          if (!d || d.id !== e.pointerId) {
-            if (e.pointerType === "mouse") setOverTarget(hitAt(e.clientX, e.clientY) !== null);
-            return;
-          }
-          const dx = e.clientX - d.x;
-          const dy = e.clientY - d.y;
-          if (!d.moved && Math.hypot(dx, dy) < 5) return;
-          if (!d.moved) {
-            d.moved = true;
-            hold();
-            e.currentTarget.dataset.grabbing = "true";
-          }
-          // Grab the island: dragging right turns it to the right; dragging down tips it toward you.
-          view.current.yaw = d.yaw - dx * DRAG_YAW;
-          view.current.pitch = clampPitch(d.pitch + dy * DRAG_PITCH);
-          request();
-        }}
-        onPointerUp={(e) => {
-          const d = drag.current;
-          drag.current = null;
-          delete e.currentTarget.dataset.grabbing;
-          if (!d) return;
-          if (d.moved) {
-            lastTap.current = 0;
-            return;
-          }
-          const hit = hitAt(e.clientX, e.clientY);
-          if (hit && typeof hit === "object" && "figure" in hit) {
-            lastTap.current = 0;
-            select(hit.figure === selected ? null : hit.figure);
-            return;
-          }
-          if (hit === "sun") {
-            lastTap.current = 0;
-            winkOnce();
-            return;
-          }
-          if (hit && "dolphin" in hit) {
-            lastTap.current = 0;
-            leap(hit.dolphin);
-            return;
-          }
-          // Two quick taps on the sea or island bring back the opening view.
-          const now = e.timeStamp;
-          if (now - lastTap.current < DOUBLE_TAP_MS) {
-            lastTap.current = 0;
-            reset();
-          } else lastTap.current = now;
-        }}
-        onPointerCancel={(e) => {
-          drag.current = null;
-          delete e.currentTarget.dataset.grabbing;
-        }}
-        onPointerLeave={() => setOverTarget(false)}
-      />
+      <div ref={stage} className="stage">
+        <canvas
+          ref={canvas}
+          className="scene-canvas"
+          role="img"
+          tabIndex={0}
+          aria-label={label}
+          aria-describedby={hintId}
+          data-winking={wink}
+          data-spinning={spinning}
+          data-paused={paused}
+          style={{ cursor: overTarget ? "pointer" : undefined }}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, yaw: view.current.yaw, pitch: view.current.pitch, moved: false };
+          }}
+          onPointerMove={(e) => {
+            const d = drag.current;
+            if (!d || d.id !== e.pointerId) {
+              if (e.pointerType === "mouse") setOverTarget(hitAt(e.clientX, e.clientY) !== null);
+              return;
+            }
+            const dx = e.clientX - d.x;
+            const dy = e.clientY - d.y;
+            if (!d.moved && Math.hypot(dx, dy) < 5) return;
+            if (!d.moved) {
+              d.moved = true;
+              hold();
+              e.currentTarget.dataset.grabbing = "true";
+            }
+            // Grab the island: dragging right turns it to the right; dragging down tips it toward you.
+            view.current.yaw = d.yaw - dx * DRAG_YAW;
+            view.current.pitch = clampPitch(d.pitch + dy * DRAG_PITCH);
+            request();
+          }}
+          onPointerUp={(e) => {
+            const d = drag.current;
+            drag.current = null;
+            delete e.currentTarget.dataset.grabbing;
+            if (!d) return;
+            if (d.moved) {
+              lastTap.current = 0;
+              return;
+            }
+            syncFocus();
+            const hit = hitAt(e.clientX, e.clientY);
+            if (hit && typeof hit === "object" && "figure" in hit) {
+              lastTap.current = 0;
+              select(hit.figure === selected ? null : hit.figure);
+              return;
+            }
+            if (hit === "sun") {
+              lastTap.current = 0;
+              winkOnce();
+              return;
+            }
+            if (hit && "dolphin" in hit) {
+              lastTap.current = 0;
+              leap(hit.dolphin);
+              return;
+            }
+            // Two quick taps on the sea or island bring back the opening view.
+            const now = e.timeStamp;
+            if (now - lastTap.current < DOUBLE_TAP_MS) {
+              lastTap.current = 0;
+              reset();
+            } else lastTap.current = now;
+          }}
+          onPointerCancel={(e) => {
+            drag.current = null;
+            delete e.currentTarget.dataset.grabbing;
+          }}
+          onPointerLeave={() => setOverTarget(false)}
+          onFocus={syncFocus}
+          onBlur={() => setKeyFocus(false)}
+        />
+      </div>
       {selected !== null && (
         <div className="pad" role="group" aria-label={`Move ${ISLANDERS[selected].name}`}>
           <p className="pad-note">
-            <strong>{ISLANDERS[selected].name}</strong> is {mode}. Arrow keys move, Space jumps.
+            <strong>{ISLANDERS[selected].name}</strong>{" "}
+            {!coarse
+              ? `is ${mode}. Arrow keys move, Space jumps.`
+              : mode === "walking"
+                ? "is on land. Hold an arrow to move."
+                : mode === "swimming"
+                  ? "is in the water."
+                  : `is ${mode}.`}
           </p>
           <div className="pad-keys">
             {(

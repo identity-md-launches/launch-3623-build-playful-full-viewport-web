@@ -87,6 +87,27 @@ const modes = new Set();
 for (let k = 0; k < 3600; k++) { P.stepWorld(w, 1 / 60, { ...still(), wander: true }, true); w.critters.forEach((c) => modes.add(c.mode)); }
 check("wandering on their own, they walk, jump and swim", modes.has("walk") && modes.has("swim") && modes.has("air"), [...modes].join(","));
 
+// The same second of input moves an islander the same distance at any display refresh rate.
+const travel = (hz) => {
+  const v = fresh();
+  const c = v.critters[0];
+  const [x0, z0] = [c.x, c.z];
+  const inp = { ...still(0), move: P.screenToGround(P.START.yaw, 1, 0) };
+  for (let k = 0; k < hz; k++) P.stepWorld(v, 1 / hz, inp, false);
+  return { d: Math.hypot(c.x - x0, c.z - z0), mode: c.mode, clock: v.clock };
+};
+const rates = [30, 60, 75, 90, 120, 144, 165, 240, 300].map((hz) => ({ hz, ...travel(hz) }));
+const ref = rates.find((r) => r.hz === 60);
+check(
+  "one second of ArrowRight moves the same distance at 30-300 Hz",
+  rates.every((r) => Math.abs(r.d - ref.d) < 1e-9 && r.mode === ref.mode && Math.abs(r.clock - 1) < 1e-9),
+  rates.map((r) => `${r.hz}Hz ${r.d.toFixed(4)} ${r.mode}`).join(", "),
+);
+// A long stall (a background tab) still catches up at most 24 steps and drops the rest.
+w = fresh();
+P.stepWorld(w, 5, still(), false);
+check("a 5 s stall runs at most 24 fixed steps", Math.abs(w.clock - 24 / 120) < 1e-9 && w.spare === 0, `clock ${w.clock.toFixed(4)}`);
+
 const failed = results.filter((x) => !x).length;
 console.log(`\n${results.length - failed}/${results.length} checks passed`);
 process.exit(failed ? 1 : 0);

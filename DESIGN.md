@@ -25,7 +25,8 @@ Three little islanders, Pip (pink), Bo (violet) and Tiko (orange), live on the i
 3×3 block of its own colour with a black stick figure on it (one row with arms out and a white wake
 while swimming), like a sticker, so it reads at the smallest type. They walk, hop and swim about on
 their own; a "click me" (or "tap me" on touch screens) tag points at Pip until the visitor first
-takes hold of one. Clicking an islander takes hold of it: a white name tag with a `v` pointer marks
+takes hold of one, and whenever the canvas has visible keyboard focus with nobody held the same tag
+reads "Press C to play". Clicking an islander takes hold of it: a white name tag with a `v` pointer marks
 it, the island stops drifting, and the arrow keys walk it round the island and swim it through the
 sea under real physics (`src/critters.ts`: gravity, slopes, friction, buoyancy, water drag, a
 bouncy rim, bumping and lava that bounces you out).
@@ -114,9 +115,11 @@ measured by the probe only for DOM text; canvas pairs were not measured (VALIDAT
   "DejaVu Sans Mono", monospace`. System fonts only; nothing is downloaded.
 - Before an islander is held the page has no visible DOM text. `--fs-body` (1rem, line-height 1.5)
   styles the screen-reader heading and descriptions.
-- Move pad: `--fs-small` (0.875rem, line-height 1.4) for the note ("**Pip** is walking. Arrow keys
-  move, Space jumps.", the name in `<strong>` at the body weight's bold) and the Jump / Let go
-  labels, weight 700; `--fs-arrow` (1.25rem) for the arrow glyphs `↑ ← ↓ →`. Three sizes in all.
+- Move pad: `--fs-small` (0.875rem, line-height 1.4) for the note and the Jump / Let go labels,
+  weight 700. The note names the islander in `<strong>`; with a fine pointer it reads "**Pip** is
+  walking. Arrow keys move, Space jumps."; with a coarse pointer (`(pointer: coarse)`) "**Pip** is
+  on land. Hold an arrow to move." or "**Pip** is in the water." (otherwise "is in the air." /
+  "is bouncing off the lava."). `--fs-arrow` (1.25rem) for the arrow glyphs `↑ ← ↓ →`. Three sizes in all.
 - The canvas draws every character at weight 700. Its size is set per box in `src/Scene.tsx`
   (`measure`): `round(clamp(10, min(w / 36, h / 30), 17))` px, with cells `size × 1.18` tall and
   one `M` advance wide, so the grid always holds whole cells.
@@ -125,14 +128,22 @@ measured by the probe only for DOM text; canvas pairs were not measured (VALIDAT
 
 - `.page` (`src/styles.css`) is a one-cell grid exactly one viewport tall (`100dvh`, at least
   `18rem`). It never scrolls.
-- `.scene` fills it; `.scene-canvas` is absolutely positioned to the box. A `ResizeObserver`
-  refits the character grid and the canvas backing store (up to 2× device pixels) on any resize.
+- `.scene` fills it and is a two-row grid (`minmax(0, 1fr) auto`). Row 1 is `.stage`, which holds
+  `.scene-canvas` absolutely positioned to its box; row 2 is the move pad while an islander is held
+  and empty (0 tall) otherwise, so the pad never covers the playfield. A `ResizeObserver` on
+  `.stage` refits the character grid and the canvas backing store (up to 2× device pixels) whenever
+  the stage changes size, including when the pad row appears or goes.
 - Composition (`renderFrame` in `src/island.ts`): wide boxes fit the whole sea
   (`focal = min(W × 1.2, H × 1.45)`); tall boxes zoom until the island spans nearly the width
   (`min(W × 2.3, H × 1.05)`). The view is shifted down by 0.12H (wide) or 0.1H (tall) so the sun
   owns the top. The sky's horizontal spread tightens on narrow screens
   (`spread = min(W × 0.62, (W/2 − sunWidth/2 − one cell) / 0.4)`) so the whole sun, rays included,
   fits the opening view at 320 and 390.
+- While an islander is held (`View.fit`), `renderFrame` zooms out only as far as needed so the sea's
+  rim (at the surface and at the foot of the slab) and the volcano top fit inside the stage with a
+  sprite's margin: 3 cells at each side, 5 rows above (figure plus tag), 1 row below. It keeps the
+  opening lens shift when that already fits. The fit depends on pitch only, so turning the island
+  does not zoom. With nobody held the opening composition is unchanged.
 - Dolphins (`DOLPHINS` in `src/island.ts`) swim at radius 1.47 to 1.58 world units (the island's
   shore is about 1.1, the sea's rim 1.7), so they stay in open water at every width. Two start in
   front of the island, close to the opening view, so on a 320 or 390 screen (where the zoomed
@@ -142,11 +153,12 @@ measured by the probe only for DOM text; canvas pairs were not measured (VALIDAT
   front beach, Bo in the sea to its left, Tiko on the hill to its right, so at 320 and 390 all three
   are on the first screen (tested). They are billboards in cells, so they scale with the type; a
   name tag is clamped inside the screen's columns.
-- Move pad (`.pad`): absolutely placed in the scene's bottom inline-end corner, inset
-  `max(1rem, safe-area inset)`, at most the box width minus 2rem. A grid: the note on top (it takes
-  the keys' width, `inline-size: 0; min-inline-size: 100%`, so it wraps instead of widening the
-  pad), then a 3×2 key grid (`minmax(2.75rem, max-content)` columns, 2.75rem rows, 0.5rem gaps):
-  Jump, ↑, Let go / ←, ↓, →. About 186px tall at 390 wide.
+- Move pad (`.pad`): in the scene's bottom row, centred, `min(100% − 2rem, 34rem)` wide, with
+  `max(1rem, safe-area inset)` below it. A two-column grid (`minmax(0, 1fr) auto`): the note on the
+  left (it wraps), then a 3×2 key grid (`minmax(2.75rem, max-content)` columns, 2.75rem rows, 0.5rem
+  gaps): Jump, ↑, Let go / ←, ↓, →. Two keys tall (about 116px plus the 1rem margin) at 390 wide, so
+  a 390×400 frame still keeps about 268px of stage above it; at 320 with the longest fine-pointer
+  note it grows a little taller as the note wraps.
 - No breakpoints are needed: everything scales from the box size.
 
 ## Elevation & Depth
@@ -189,12 +201,16 @@ so neighbouring tiles leave no seams. The move pad's keys have `--radius-key` (0
   - Its directions live in a screen-reader description (`aria-describedby`), since the wish removed
     the visible hint.
   - Islanders: click or tap one (its box plus slack up to a 44px target) to take hold of it; again
-    to let go. C takes hold of the next one from the keyboard. While one is held: arrows move it
+    to let go. A tag ("tap me", "click me", "Press C to play" or a name) and its `v` pointer are
+    hit-tested first, over their painted cells (`Frame.tags`), and pick the islander they label. C takes hold of the next one from the keyboard. While one is held: arrows move it
     relative to the screen (up walks away from you, right walks right), Space jumps, Escape lets go;
     the arrows no longer turn the island, and the island stops drifting so "up" stays put. Changes
     (walking, swimming, a lava bounce) are announced in the status region. `data-critters` and
     `data-selected` expose positions, modes and boxes for tests.
-- **Physics** (`src/critters.ts`, no DOM): fixed 1/120 s steps. Gravity `G` 3.2; a jump is
+- **Physics** (`src/critters.ts`, no DOM): fixed 1/120 s steps. `stepWorld` adds each frame's time
+  to `World.spare` and runs only whole steps, carrying the remainder, so the same elapsed time moves
+  an islander the same distance at any refresh rate; after a stall it runs at most 24 steps (0.2 s)
+  and drops the rest. Gravity `G` 3.2; a jump is
   `JUMP_SPEED` 1.0 up (rises about 0.16). On land feet follow the heightmap, the slope pulls
   downhill (`SLOPE_PULL` 0.4 G), friction stops a walker who lets go and static friction holds them
   on slopes gentler than `STICK_SLOPE` 0.6; top walking speed is about 0.37 units per second. Ground
@@ -211,7 +227,9 @@ so neighbouring tiles leave no seams. The move pad's keys have `--radius-key` (0
   white and, unless reduced motion is set, scales to 0.96 over 150ms ease-out
   (`transition-property: scale, background-color`).
 - **Renderer** (`src/island.ts`): pure functions, no DOM. `renderFrame` returns per-cell `chars`,
-  `ink` (character colour) and `tile` (background block); `INK` and `TILE` list the roles.
+  `ink` (character colour) and `tile` (background block); `INK` and `TILE` list the roles. Only
+  land (a separate `land` depth buffer) can hide an islander or its splash: the sea surface and the
+  slab's edge never do, so a swimmer at the rim stays drawn.
 - **Dolphin** (`src/island.ts`): four right-facing poses written as raw strings (swim, rise,
   top, dive; the pose follows the leap phase: under 0.36 rise, over 0.64 dive), mirrored for
   left-facing by `mirror()`. The facing follows the dolphin's direction across the screen. Splash

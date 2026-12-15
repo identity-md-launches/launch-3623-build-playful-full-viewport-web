@@ -11,6 +11,9 @@ export type View = {
   leaps: number[];
   /** Little characters to stand in the scene this frame (see critters.ts), far or near in any order. */
   figures?: Figure[];
+  /** While an islander is held: zoom out, if needed, until the whole sea and a sprite's margin round it is in
+   *  view, so a swimmer can never leave the screen. Off for the opening composition. */
+  fit?: boolean;
 };
 
 /** A character billboard: its feet at a world point, its art, its body tile, and an optional label above it. */
@@ -79,6 +82,8 @@ export type Frame = {
   dolphins: { index: number; col: number; row: number; width: number; height: number; leaping: boolean }[];
   /** Each figure drawn this frame, by its index in View.figures, in cell units (body only, not the tag). */
   figures: { index: number; col: number; row: number; width: number; height: number }[];
+  /** Each tag drawn this frame, in cell units, for the figure it labels: its painted box and its pointer cell. */
+  tags: { index: number; col: number; row: number; width: number; height: number; point: { col: number; row: number } | null }[];
 };
 
 // World: y is up, the island sits on a round slab of sea centred on the origin.
@@ -321,6 +326,9 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
   const ink = new Uint8Array(n);
   const tile = new Uint8Array(n);
   const depth = new Float32Array(n).fill(Infinity);
+  // Distance to the island alone (not the sea): only land can stand in front of an islander, who always
+  // floats in or stands on top of the sea, never behind its surface or the edge of its slab.
+  const land = new Float32Array(n).fill(Infinity);
 
   const cp = Math.cos(v.pitch);
   const C = [
@@ -344,10 +352,45 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
   const uz = rx * fy;
 
   // Wide screens fit the whole sea; tall ones zoom in until the island spans the width.
-  const focal = W > H ? Math.min(W * 1.2, H * 1.45) : Math.min(W * 2.3, H * 1.05);
+  let focal = W > H ? Math.min(W * 1.2, H * 1.45) : Math.min(W * 2.3, H * 1.05);
   // Lens shift: on wide screens the island sits low and the sky gets the top; on tall ones the sun
   // fills the top third, so the island sits a little below the middle.
-  const shift = H * (W > H ? 0.12 : 0.1);
+  let shift = H * (W > H ? 0.12 : 0.1);
+  if (v.fit) {
+    // Fit the sea: the rim at the surface, the foot of the slab, and the volcano top, each with room for a
+    // sprite (three cells wide, three rows tall plus a two-row tag above) inside the edges of the screen.
+    let side = 0;
+    let top = -Infinity;
+    let bottom = Infinity;
+    const at = (x: number, y: number, z: number) => {
+      const qx = x - C[0];
+      const qy = y - C[1];
+      const qz = z - C[2];
+      const zc = qx * fx + qy * fy + qz * fz;
+      if (zc <= 0.1) return;
+      const a = (qx * rx + qz * rz) / zc;
+      const b = (qx * ux + qy * uy + qz * uz) / zc;
+      side = Math.max(side, Math.abs(a));
+      top = Math.max(top, b);
+      bottom = Math.min(bottom, b);
+    };
+    for (let k = 0; k < 96; k++) {
+      const a = (k / 96) * Math.PI * 2;
+      at(SEA_RADIUS * Math.sin(a), 0, SEA_RADIUS * Math.cos(a));
+      at(SEA_RADIUS * Math.sin(a), -SEA_DEPTH, SEA_RADIUS * Math.cos(a));
+    }
+    at(CRATER[0], heightAt(t, CRATER[0], CRATER[1]), CRATER[1]);
+    const padX = 3 * cellW;
+    const padTop = 5 * cellH;
+    const padBottom = cellH;
+    if (side > 0 && top > bottom) {
+      focal = Math.max(1, Math.min(focal, (W / 2 - padX) / side, (H - padTop - padBottom) / (top - bottom)));
+      // Keep the opening shift where it already fits; otherwise move the picture just enough.
+      const lo = padTop + top * focal - H / 2;
+      const hi = H / 2 - padBottom + bottom * focal;
+      shift = lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, shift));
+    }
+  }
 
   for (let j = 0; j < rows; j++) {
     const py = H / 2 - (j + 0.5) * cellH + shift;
@@ -442,6 +485,7 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
       if (kind === 0) continue;
       depth[cell] = best;
       if (kind === 1) {
+        land[cell] = best;
         const lit = sample(t.light, hx, hz, 0);
         const dark = 1 - lit;
         let ch = LAND_RAMP[Math.min(LAND_RAMP.length - 1, Math.floor(dark * LAND_RAMP.length))];
@@ -591,7 +635,7 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
   const put = (row: number, col: number, ch: string, inkOf: number, tileOf: number, dist: number) => {
     if (row < 0 || row >= rows || col < 0 || col >= cols) return;
     const cell = row * cols + col;
-    if (dist >= 0 && depth[cell] < dist - 0.08) return;
+    if (dist >= 0 && land[cell] < dist - 0.08) return;
     chars[cell] = ch;
     ink[cell] = inkOf;
     tile[cell] = tileOf;
@@ -600,7 +644,7 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
   const placed = (v.figures ?? [])
     .map((f, index) => ({ f, index, s: project(f.x, f.y, f.z) }))
     .sort((a, b) => (b.s?.dist ?? 0) - (a.s?.dist ?? 0));
-  const tags: { text: string; point: boolean; col: number; row: number }[] = [];
+  const tags: { index: number; text: string; point: boolean; col: number; row: number }[] = [];
   for (const { f, index, s } of placed) {
     if (f.splash) {
       const w = project(f.splash[0], 0, f.splash[1]);
@@ -621,7 +665,7 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
         const row = row0 + k;
         const col = col0 + m;
         if (row < 0 || row >= rows || col < 0 || col >= cols) return;
-        if (depth[row * cols + col] < s.dist - 0.08) return;
+        if (land[row * cols + col] < s.dist - 0.08) return;
         put(row, col, ch, INK.figure, f.tile, s.dist);
         drawn = true;
       }),
@@ -632,16 +676,18 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
     }
     if (drawn) {
       figures.push({ index, col: col0, row: row0, width, height: f.art.length });
-      if (f.tag) tags.push({ text: f.tag, point: f.point, col: Math.round(s.col), row: row0 });
+      if (f.tag) tags.push({ index, text: f.tag, point: f.point, col: Math.round(s.col), row: row0 });
     }
   }
   // Tags go on top of everything, so a name or a hint is never hidden by the island.
+  const tagBoxes: Frame["tags"] = [];
   for (const t of tags) {
     const text = ` ${t.text} `;
     const c0 = Math.max(0, Math.min(cols - text.length, t.col - Math.floor(text.length / 2)));
     const r0 = t.row - (t.point ? 2 : 1);
     [...text].forEach((ch, m) => put(r0, c0 + m, ch, INK.figure, TILE.tag, -1));
     if (t.point) put(r0 + 1, t.col, "v", INK.figure, TILE.none, -1);
+    tagBoxes.push({ index: t.index, col: c0, row: r0, width: text.length, height: 1, point: t.point ? { col: t.col, row: r0 + 1 } : null });
   }
 
   // Sky: drawn only into empty cells, so the island always stands in front of the sun and clouds.
@@ -700,7 +746,7 @@ export function renderFrame(t: Terrain, v: View, cols: number, rows: number, cel
     stamp(CLOUD, col, Math.round((H * cloud.top - lift) / cellH), INK.cloud);
   }
 
-  return { cols, rows, chars, ink, tile, sun, dolphins, figures };
+  return { cols, rows, chars, ink, tile, sun, dolphins, figures, tags: tagBoxes };
 }
 
 /** Compass words for the way the camera faces; north is -z, east is +x. */

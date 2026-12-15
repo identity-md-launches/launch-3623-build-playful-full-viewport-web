@@ -36,7 +36,8 @@ export type Critter = {
   seed: number;
 };
 
-export type World = { critters: Critter[]; clock: number; terrain: Terrain };
+/** `spare`: time handed to stepWorld that has not yet made a whole fixed step; it carries to the next call. */
+export type World = { critters: Critter[]; clock: number; spare: number; terrain: Terrain };
 
 /** Who they are. Names and colours are visible; `angle` and `ground` place them at the start. */
 export const ISLANDERS = [
@@ -100,7 +101,7 @@ function placeOn(terrain: Terrain, angle: number, ground: string): [number, numb
 
 /** Everyone at their start, facing the camera's opening view (yaw), at rest. */
 export function createWorld(terrain: Terrain, yaw: number): World {
-  const w: World = { critters: [], clock: 0, terrain };
+  const w: World = { critters: [], clock: 0, spare: 0, terrain };
   ISLANDERS.forEach((who, i) => {
     const [x, z] = placeOn(terrain, yaw + who.angle, who.ground);
     const h = heightAt(terrain, x, z);
@@ -359,10 +360,20 @@ function stepOnce(w: World, input: Input, live: boolean, events: Event[]) {
     }
 }
 
-/** Advances the world by dt seconds in fixed steps. `live` lets swimmers bob. */
+const MAX_STEPS = 24; // catch-up cap: after a long stall, run at most this many steps (0.2s) and drop the rest
+
+/** Advances the world by dt seconds in whole fixed steps. Whatever is left over (less than one step) is kept
+ *  in the world and added to the next call, so the same elapsed time makes the same number of steps at any
+ *  frame rate. `live` lets swimmers bob. */
 export function stepWorld(w: World, dt: number, input: Input, live: boolean): Event[] {
   const events: Event[] = [];
-  const n = Math.min(24, Math.round(dt / STEP));
+  w.spare += Math.max(0, dt);
+  // The small epsilon keeps 1/60 + 1/60 from landing a hair under two steps in floating point.
+  let n = Math.floor(w.spare / STEP + 1e-6);
+  if (n > MAX_STEPS) {
+    n = MAX_STEPS;
+    w.spare = 0;
+  } else w.spare = Math.max(0, w.spare - n * STEP);
   for (let k = 0; k < n; k++) stepOnce(w, input, live, events);
   return events;
 }
